@@ -1,13 +1,17 @@
 """Bounded public GitHub ingestion pinned to an immutable commit tree."""
+import asyncio
 import base64
 import hashlib
 import os
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+import logging
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.-]+\Z")
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -54,18 +58,37 @@ class GitHubClient:
         self._transport = transport
 
     def _http(self):
-        return httpx.AsyncClient(base_url="https://api.github.com", headers=self.headers,
-                                 transport=self._transport, timeout=10, follow_redirects=False)
+        return httpx.AsyncClient(
+            base_url="https://api.github.com", headers=self.headers,
+            transport=self._transport,
+            timeout=httpx.Timeout(30.0, connect=8.0),
+            follow_redirects=False,
+            trust_env=True,
+        )
 
     @staticmethod
     def _root(owner, repo):
         return f"/repos/{_identifier(owner)}/{_identifier(repo)}"
 
     async def _get(self, http, path, params=None):
-        response = await http.get(path, params=params)
-        if response.status_code != 200:
-            raise RuntimeError(f"GitHub API error {response.status_code}")
-        return response.json()
+        # Retry transient network failures, but never retry authorization failures.
+        for attempt in range(3):
+            try:
+                logger.info("GitHub request: %s (attempt %d/3)", path, attempt + 1)
+                response = await http.get(path, params=params)
+                if response.status_code in (429, 500, 502, 503, 504):
+                    if attempt < 2:
+                        await asyncio.sleep(1 + attempt)
+                        continue
+                if response.status_code != 200:
+                    raise RuntimeError(f"GitHub API error {response.status_code} at {path}")
+                return response.json()
+            except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError, httpx.ReadError) as exc:
+                logger.warning("GitHub %s failed (%s; attempt %d/3)", path, type(exc).__name__, attempt + 1)
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(1 + attempt)
+        raise RuntimeError(f"GitHub API request exhausted retries: {path}")
 
     async def get_repository_metadata(self, owner, repo):
         async with self._http() as http:
