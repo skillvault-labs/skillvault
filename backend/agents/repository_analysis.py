@@ -1,6 +1,6 @@
 """Reusable analysis entrypoint for the authenticated canonical job worker."""
-from backend.repositories.github_client import GitHubClient, parse_github_url
 from backend.agents.strands_supervisor import SupervisorAgent
+from backend.repositories.github_client import GitHubClient, parse_github_url
 
 
 async def analyze_github_repository(repository_id, repository_url, *, github=None, supervisor=None):

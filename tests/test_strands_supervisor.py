@@ -2,10 +2,10 @@
 
 import pytest
 from botocore.exceptions import ClientError
-from tests.conftest import converse_response
 
-from backend.agents.strands_supervisor import SupervisorAgent
 from backend.agents.bedrock_client import AnalysisReport, CompetencyRecord, EvidenceItem
+from backend.agents.strands_supervisor import SupervisorAgent
+from tests.conftest import converse_response
 
 
 def queue_report(runtime_stub, repo, commit, path, *, start=1, end=1):

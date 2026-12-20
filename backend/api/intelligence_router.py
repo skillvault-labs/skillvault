@@ -3,23 +3,21 @@
 Provides API endpoints for repository import and analysis status checking.
 """
 
+import logging
+import uuid
+from typing import Any
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
-from typing import Dict, Any, Optional
-import uuid
-import asyncio
-import logging
 
-from backend.repositories.github_client import GitHubClient, parse_github_url
-from backend.agents.strands_supervisor import SupervisorAgent
-from backend.agents.bedrock_client import BedrockClient
+from backend.repositories.github_client import parse_github_url
 
 router = APIRouter(prefix="/api/v1", tags=["intelligence"])
 
 # Job state store - in production this would be backed by Redis/DynamoDB
 # coordinated with Member 4's persistent job store implementation.
 # Currently using in-memory store for MVP; see JOBS_DB docstring for upgrade path.
-JOBS_DB: Dict[str, Dict[str, Any]] = {}
+JOBS_DB: dict[str, dict[str, Any]] = {}
 
 logger = logging.getLogger(__name__)
 

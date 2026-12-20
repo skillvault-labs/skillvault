@@ -28,10 +28,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint with ruff
-        run: ruff check backend scripts tests/backend_infra
+        run: ruff check backend scripts tests
 
-      - name: Run backend infrastructure test suite
-        run: pytest tests/backend_infra -v
+      - name: Run combined offline test suite
+        run: pytest tests -v
 
       - name: Verify OpenAPI contract is up to date
         run: |

@@ -2,11 +2,12 @@
 import asyncio
 import base64
 import hashlib
+import logging
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-import logging
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -63,29 +64,81 @@ class GitHubClient:
             transport=self._transport,
             timeout=httpx.Timeout(30.0, connect=8.0),
             follow_redirects=False,
-            trust_env=True,
+            http2=True,
+            trust_env=False,
         )
 
     @staticmethod
     def _root(owner, repo):
         return f"/repos/{_identifier(owner)}/{_identifier(repo)}"
 
+
+    async def _curl_public_get(self, path, params=None):
+        """Fallback only for public GitHub API GETs; curl is reliable on some macOS networks.
+
+        Restricts host and URL path to the already validated /repos scope.
+        Does not pass secrets to command-line arguments, URL, logs, or subprocess env.
+        GitHub's own public API is all that is needed to assess public repositories.
+        """
+        import json
+        from urllib.parse import urlencode
+
+        if not isinstance(path, str) or not path.startswith('/repos/') or '?' in path or '#' in path:
+            raise ValueError('Invalid GitHub API path')
+        segments = path.split('/')[2:]
+        if len(segments) < 2 or not _IDENTIFIER.fullmatch(segments[0]) or not _IDENTIFIER.fullmatch(segments[1]):
+            raise ValueError('Invalid GitHub API repository identifiers')
+        if any(segment in ('', '.', '..') for segment in segments):
+            raise ValueError('Invalid GitHub API path segment')
+        encoded_query = urlencode(params or {})
+        url = 'https://api.github.com' + path + (('?' + encoded_query) if encoded_query else '')
+        # The generated URL is restricted to api.github.com; never allow redirects.
+        cmd = [
+            'curl', '-q', '-4', '--http2', '--silent', '--show-error', '--fail',
+            '--connect-timeout', '5', '--max-time', '20', '--retry', '1',
+            '-H', 'Accept: application/vnd.github+json',
+            '-H', 'X-GitHub-Api-Version: 2022-11-28',
+            url,
+        ]
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run, cmd, capture_output=True, text=True, timeout=26,
+                env={k: v for k, v in os.environ.items() if k in (
+                    'PATH', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+                )},
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError('Public GitHub curl fallback did not complete') from exc
+        if result.returncode != 0:
+            raise RuntimeError(f'Public GitHub curl fallback failed (exit {result.returncode})')
+        try:
+            result_json = json.loads(result.stdout)
+        except (ValueError, UnicodeError) as exc:
+            raise RuntimeError('Invalid JSON from public GitHub API') from exc
+        if not isinstance(result_json, (dict, list)):
+            raise RuntimeError('Unexpected public GitHub response structure')
+        return result_json
+
     async def _get(self, http, path, params=None):
+        if self._transport is None and os.getenv('SKILLVAULT_GITHUB_PREFER_CURL') == '1':
+            return await self._curl_public_get(path, params)
         # Retry transient network failures, but never retry authorization failures.
         for attempt in range(3):
             try:
                 logger.info("GitHub request: %s (attempt %d/3)", path, attempt + 1)
                 response = await http.get(path, params=params)
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if attempt < 2:
-                        await asyncio.sleep(1 + attempt)
-                        continue
+                if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    await asyncio.sleep(1 + attempt)
+                    continue
                 if response.status_code != 200:
                     raise RuntimeError(f"GitHub API error {response.status_code} at {path}")
                 return response.json()
             except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError, httpx.ReadError) as exc:
                 logger.warning("GitHub %s failed (%s; attempt %d/3)", path, type(exc).__name__, attempt + 1)
                 if attempt == 2:
+                    if self._transport is None and os.getenv('SKILLVAULT_GITHUB_CURL_FALLBACK', '1') == '1':
+                        logger.warning('GitHub HTTPX unavailable for %s; using bounded public curl GET', path)
+                        return await self._curl_public_get(path, params)
                     raise
                 await asyncio.sleep(1 + attempt)
         raise RuntimeError(f"GitHub API request exhausted retries: {path}")

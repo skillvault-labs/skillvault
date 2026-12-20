@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from backend.agents.bedrock_client import AnalysisReport, CompetencyRecord as AICompetencyRecord
+from backend.agents.bedrock_client import AnalysisReport
+from backend.agents.bedrock_client import CompetencyRecord as AICompetencyRecord
 from backend.agents.bedrock_client import EvidenceItem as AIEvidenceItem
 from backend.app import get_default_app
 from backend.jobs.handlers import build_repository_analysis_handler

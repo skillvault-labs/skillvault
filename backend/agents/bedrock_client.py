@@ -1,17 +1,17 @@
 """AWS Bedrock Mantle and Converse client."""
 
-import os
-import json
 import asyncio
-import time
+import json
+import os
 import random
+import time
+from typing import TypeVar
+from urllib.parse import urlsplit
+
 import boto3
 import httpx
-
-from typing import Type, TypeVar
-from pydantic import BaseModel
 from botocore.config import Config
-from urllib.parse import urlsplit
+from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -316,7 +316,7 @@ class BedrockClient:
         return data
 
     async def invoke_structured_async(
-        self, prompt, response_model: Type[T],
+        self, prompt, response_model: type[T],
         system_prompt=None
     ) -> T:
         response = await self.invoke_model_async(
@@ -352,7 +352,7 @@ class BedrockClient:
         )
 
     def invoke_structured(
-        self, prompt, response_model: Type[T],
+        self, prompt, response_model: type[T],
         system_prompt=None
     ) -> T:
         response = self.invoke_model(prompt, system_prompt)

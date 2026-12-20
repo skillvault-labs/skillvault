@@ -1,12 +1,17 @@
 """Unit tests for Bedrock client and structured output models."""
 
 import pytest
-from pydantic import BaseModel, ValidationError
 from botocore.exceptions import ClientError
-from tests.conftest import converse_response
+from pydantic import BaseModel, ValidationError
 
-from backend.agents.bedrock_client import BedrockClient, AnalysisReport, CompetencyRecord, EvidenceItem
+from backend.agents.bedrock_client import (
+    AnalysisReport,
+    BedrockClient,
+    CompetencyRecord,
+    EvidenceItem,
+)
 from backend.security.ai_security import validate_evidence
+from tests.conftest import converse_response
 
 
 class DummySchema(BaseModel):
