@@ -8,14 +8,11 @@ import { Button } from './Button';
 import { useMe, signOut } from '@/lib/hooks/useMe';
 import { cn } from '@/lib/utils';
 
+// Only routes that exist. Skill DNA, Career, public portfolio settings and Admin are not built yet.
 const NAV = [
   { href: '/dashboard', label: 'Record' },
   { href: '/repositories', label: 'Repositories' },
-  { href: '/skills', label: 'Competencies' },
-  { href: '/skill-dna', label: 'Skill DNA' },
   { href: '/verification', label: 'Verification' },
-  { href: '/settings/portfolio', label: 'Public portfolio' },
-  { href: '/career', label: 'Career' },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -23,8 +20,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const me = useMe();
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const isAdmin = me.data?.roles?.includes('admin');
-  const items = isAdmin ? [...NAV, { href: '/admin', label: 'Admin' }] : NAV;
+  const items = NAV;
   const name = me.data?.user.display_name || me.data?.user.email || null;
 
   const nav = (
