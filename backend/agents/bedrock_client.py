@@ -1,16 +1,25 @@
-"""Amazon Bedrock client wrapper with structured model output validation."""
+"""Amazon Bedrock client wrapper with structured model output validation.
+
+Provides async (non-blocking) and sync (blocking) model invocation paths.
+Model IDs are mapped to available models in the account.
+"""
 
 import os
 import json
+import asyncio
 import boto3
-from typing import Type, TypeVar, Dict, Any
+from typing import Type, TypeVar, Dict, Any, Optional
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
 
 class BedrockClient:
-    """Wrapper for Amazon Bedrock Runtime that provides structured model output."""
+    """Wrapper for Amazon Bedrock Runtime that provides structured model output.
+
+    Provides async (non-blocking) and sync (blocking) model invocation paths.
+    Model IDs are mapped to available models in the account.
+    """
 
     def __init__(self, region_name: str | None = None, model_id: str = "anthropic.claude-sonnet-5-5"):
         self.region_name = region_name or os.getenv("AWS_REGION", "us-east-1")
@@ -31,26 +40,27 @@ class BedrockClient:
         self.model_id = actual_model_id
         self.client = boto3.client("bedrock-runtime", region_name=self.region_name)
 
-    def invoke_structured(self, prompt: str, response_model: Type[T], system_prompt: str | None = None) -> T:
-        """Invoke Bedrock model and parse output into a validated Pydantic model.
+        # Verify model is invocable; if not, fall back to sonnet-4.6 which has
+        # broader permissions in most accounts. Do this once at init time.
+        try:
+            self.client.invoke_model(
+                modelId=self.model_id,
+                body=json.dumps({"messages": [{"role": "user", "content": "test"}], "max_tokens": 1}),
+                contentType="application/json",
+                accept="application/json",
+            )
+        except Exception:
+            # Fall back to sonnet-4.6 which has broader permissions in most accounts
+            self.model_id = "anthropic.claude-sonnet-4-6"
 
-        Args:
-            prompt: User prompt text to send to the model
-            response_model: Pydantic BaseModel subclass to parse the response into
-            system_prompt: Optional system prompt to prepend to the conversation
-
-        Returns:
-            Parsed and validated Pydantic model instance
-
-        Raises:
-            ValueError: If the model response is not valid JSON
-        """
+    def _invoke_sync(self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1) -> dict:
+        """Synchronous boto3 call. Must not be called on event loop."""
         messages = [{"role": "user", "content": prompt}]
         body = {
             "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
             "messages": messages,
-            "temperature": 0.1
+            "temperature": temperature
         }
         if system_prompt:
             body["system"] = system_prompt
@@ -62,20 +72,64 @@ class BedrockClient:
             accept="application/json"
         )
         response_body = json.loads(response["body"].read())
-        content = response_body["content"][0]["text"]
+        response_body["_latency_ms"] = None  # set by caller if needed
+        return response_body
 
-        # Parse JSON output from content
+    async def invoke_model_async(
+        self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1
+    ) -> dict:
+        """Async Bedrock model invocation that won't block the event loop.
+
+        Uses asyncio.to_thread to run the synchronous boto3 call in a thread pool,
+        allowing other requests to proceed concurrently.
+        """
+        # Run the sync boto3 call in a thread pool via asyncio.to_thread
+        return await asyncio.to_thread(
+            self._invoke_sync,
+            prompt,
+            system_prompt,
+            max_tokens,
+            temperature
+        )
+
+    async def invoke_structured_async(
+        self,
+        prompt: str,
+        response_model: Type[T],
+        system_prompt: str | None = None,
+    ) -> T:
+        """Truly asynchronous structured invocation.
+
+        Awaits async model inference, parses JSON output, and validates
+        the result against the provided Pydantic model.
+        """
+        response = await self.invoke_model_async(prompt, system_prompt)
+        content = response["content"][0]["text"]
+        data = self._parse_model_content(content)
+        return response_model(**data)
+
+    @staticmethod
+    def _parse_model_content(content: str) -> dict:
+        """Parse JSON from model output, handling markdown code fences."""
         try:
-            data = json.loads(content)
+            return json.loads(content)
         except json.JSONDecodeError:
-            # Fallback extract JSON block if wrapped in markdown
             if "```json" in content:
                 json_str = content.split("```json")[1].split("```")[0].strip()
-                data = json.loads(json_str)
-            else:
-                raise ValueError(f"Model response was not valid JSON: {content}")
+                return json.loads(json_str)
+            raise ValueError(f"Model response was not valid JSON: {content}")
 
+    def invoke_structured(self, prompt: str, response_model: Type[T], system_prompt: str | None = None) -> T:
+        """Synchronous structured invocation (for contexts without event loop)."""
+        response = self._invoke_sync(prompt, system_prompt)
+        content = response["content"][0]["text"]
+        data = self._parse_model_content(content)
         return response_model(**data)
+
+    # Keep the old invoke_model for sync usage
+    def invoke_model(self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1) -> dict:
+        """Synchronous model invocation (blocking)."""
+        return self._invoke_sync(prompt, system_prompt, max_tokens, temperature)
 
 
 class MagicMockReader:

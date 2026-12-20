@@ -76,7 +76,7 @@ def import_repository(payload: ImportRepoRequest, background_tasks: BackgroundTa
         "error": None,
     }
 
-    # Start the background analysis task
+    # Start the background analysis task (now truly async, non-blocking)
     background_tasks.add_task(
         _start_analysis_job,
         job_id=job_id,
@@ -127,7 +127,7 @@ async def _start_analysis_job(
 ):
     """Background task that performs the actual repository analysis.
 
-    This replaces the mock simulation with real GitHub API calls and Bedrock inference.
+    Fully async: uses non-blocking GitHub API calls and async Bedrock inference.
     """
     import time
 
@@ -166,9 +166,9 @@ async def _start_analysis_job(
                 logger.warning("Failed to fetch file %s: %s", path, e)
                 continue
 
-        # Step 5: Run supervisor agent (Bedrock + Strands)
+        # Step 5: Run supervisor agent with async Bedrock inference
         supervisor = SupervisorAgent()
-        analysis_report = supervisor.analyze_repository(
+        analysis_report = await supervisor.analyze_repository_async(
             repository_id=repository_id,
             commit_sha=commit_sha,
             file_contents=file_contents,
