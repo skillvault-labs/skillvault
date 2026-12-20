@@ -7,6 +7,7 @@ import signal
 from backend.api.deps import build_container
 from backend.core.config import get_settings
 from backend.core.logging import configure_logging
+from backend.jobs.handlers import build_repository_analysis_handler
 from backend.jobs.worker import AsyncJobWorker
 from backend.schemas.common import JobType
 from backend.schemas.intelligence import JobRecord
@@ -24,6 +25,10 @@ async def main() -> None:
         job_service=container.job_service,
         queue=container.queue,
         max_concurrency=settings.worker_max_concurrency,
+    )
+    worker.register_handler(
+        JobType.REPOSITORY_ANALYSIS,
+        build_repository_analysis_handler(container),
     )
     worker.register_handler(JobType.PORTFOLIO_EXPORT, _default_portfolio_export_handler)
 

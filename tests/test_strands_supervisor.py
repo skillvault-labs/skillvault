@@ -2,7 +2,7 @@
 
 import pytest
 from botocore.exceptions import ClientError
-from conftest import converse_response
+from tests.conftest import converse_response
 
 from backend.agents.strands_supervisor import SupervisorAgent
 from backend.agents.bedrock_client import AnalysisReport, CompetencyRecord, EvidenceItem

@@ -16,6 +16,18 @@ Parameters:
   AlarmEmail:
     Type: String
     Default: ""
+  BedrockApiMode:
+    Type: String
+    Default: mantle
+    AllowedValues:
+      - mantle
+      - converse
+  BedrockModelId:
+    Type: String
+    Default: openai.gpt-oss-120b
+  BedrockReadTimeout:
+    Type: Number
+    Default: 240
 
 Conditions:
   IsProduction: !Equals [!Ref Environment, production]
@@ -116,7 +128,7 @@ Resources:
     Properties:
       QueueName: !Sub "skillvault-jobs-${Environment}"
       KmsMasterKeyId: !Ref SkillVaultKmsKey
-      VisibilityTimeout: 180
+      VisibilityTimeout: 600
       MessageRetentionPeriod: 345600 # 4 days
       ReceiveMessageWaitTimeSeconds: 10
       RedrivePolicy:

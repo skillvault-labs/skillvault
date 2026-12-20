@@ -5,6 +5,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from backend.core.exceptions import AuthorizationError, NotFoundError, ValidationError
 from backend.core.logging import set_correlation_context
 from backend.jobs.queue import JobQueue, QueueMessage
 from backend.jobs.service import JobService
@@ -83,11 +84,12 @@ class AsyncJobWorker:
                 self.queue.ack(message.receipt_handle)
                 return succeeded.status
             except Exception as exc:
+                retryable = not isinstance(exc, (AuthorizationError, NotFoundError, ValidationError))
                 updated, retry_delay = self.job_service.mark_failed_or_retry(
                     job.job_id,
                     error=str(exc),
                     error_code=type(exc).__name__.upper(),
-                    retryable=True,
+                    retryable=retryable,
                 )
                 if retry_delay is not None:
                     # Re-enqueue with calculated backoff delay and ack original delivery.

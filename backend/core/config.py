@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     sqs_job_queue_url: str | None = None
     sqs_dlq_url: str | None = None
     sqs_endpoint_url: str | None = None
-    sqs_visibility_timeout_seconds: int = Field(default=120, ge=10, le=43200)
+    sqs_visibility_timeout_seconds: int = Field(default=600, ge=10, le=43200)
     job_max_attempts: int = Field(default=3, ge=1, le=10)
     worker_max_concurrency: int = Field(default=4, ge=1, le=64)
 
@@ -81,8 +81,13 @@ class Settings(BaseSettings):
     # Secrets Manager / SSM
     secrets_cache_ttl_seconds: int = Field(default=300, ge=10)
 
-    # Bedrock (coordinated with Member 2)
-    bedrock_model_id: str = "anthropic.claude-sonnet-5-5"
+    # Bedrock Mantle / Strands AI Intelligence (coordinated with Member 2)
+    # AWS_BEARER_TOKEN_BEDROCK must be supplied securely at runtime (never committed).
+    bedrock_api_mode: Literal["mantle", "converse"] = "mantle"
+    bedrock_model_id: str = "openai.gpt-oss-120b"
+    bedrock_read_timeout: float = Field(default=240.0, ge=10.0, le=600.0)
+    bedrock_max_tokens: int = Field(default=4096, ge=256, le=32768)
+    bedrock_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
 
     # Observability
     metrics_namespace: str = "SkillVault/Backend"

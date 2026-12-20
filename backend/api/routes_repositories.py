@@ -29,28 +29,55 @@ def import_repository(
     """
     canonical_url, owner, repo = parse_canonical_github_url(payload.repository_url)
     idempotency_key = payload.idempotency_key or request.headers.get("Idempotency-Key")
+
+    # Fast-path idempotency check avoids creating an unnecessary repository record.
+    if idempotency_key:
+        scope = f"{user.user_id}:{JobType.REPOSITORY_ANALYSIS.value}"
+        existing_job_id = container.jobs.lookup_idempotency_key(scope, idempotency_key)
+        if existing_job_id:
+            existing_job = container.jobs.get(existing_job_id)
+            if existing_job is not None:
+                return AnalysisJobResponse(
+                    job_id=existing_job.job_id,
+                    repository_id=existing_job.repository_id or "",
+                    job_status=existing_job.status,
+                    idempotent_replay=True,
+                )
+
     repository_id = str(uuid.uuid4())
+    job_id = str(uuid.uuid4())
 
-    job, replayed = container.job_service.enqueue_job(
-        owner_user_id=user.user_id,
-        job_type=JobType.REPOSITORY_ANALYSIS,
+    # Persist the repository record BEFORE enqueuing the SQS message to eliminate
+    # the race condition where a fast worker receives a job for a missing repository.
+    record = RepositoryRecord(
         repository_id=repository_id,
+        owner_user_id=user.user_id,
         repository_url=canonical_url,
-        payload={"owner": owner, "repo": repo, "repository_url": canonical_url},
-        idempotency_key=idempotency_key,
+        github_owner=owner,
+        github_repo=repo,
+        status=RepositoryStatus.PENDING,
+        latest_job_id=job_id,
     )
+    container.repositories.create(record)
 
-    if not replayed:
-        record = RepositoryRecord(
-            repository_id=repository_id,
+    try:
+        job, replayed = container.job_service.enqueue_job(
             owner_user_id=user.user_id,
+            job_type=JobType.REPOSITORY_ANALYSIS,
+            repository_id=repository_id,
             repository_url=canonical_url,
-            github_owner=owner,
-            github_repo=repo,
-            status=RepositoryStatus.PENDING,
-            latest_job_id=job.job_id,
+            payload={"owner": owner, "repo": repo, "repository_url": canonical_url},
+            idempotency_key=idempotency_key,
+            job_id=job_id,
         )
-        container.repositories.create(record)
+    except Exception:
+        container.repositories.delete(user.user_id, repository_id)
+        raise
+
+    if replayed:
+        # Another concurrent request won the idempotency reservation; remove orphan record.
+        container.repositories.delete(user.user_id, repository_id)
+    else:
         container.record_audit(
             actor_user_id=user.user_id,
             action="repository.import",

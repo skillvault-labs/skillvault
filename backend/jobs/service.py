@@ -41,6 +41,7 @@ class JobService:
         idempotency_key: str | None = None,
         correlation_id: str | None = None,
         max_attempts: int | None = None,
+        job_id: str | None = None,
     ) -> tuple[JobRecord, bool]:
         """Create and enqueue a job with optional atomic idempotency.
 
@@ -48,10 +49,10 @@ class JobService:
             ``(job_record, is_replayed)``
         """
         scope = f"{owner_user_id}:{job_type.value}"
-        job_id = str(uuid.uuid4())
+        resolved_job_id = job_id or str(uuid.uuid4())
 
         if idempotency_key:
-            reserved = self.job_repo.reserve_idempotency_key(scope, idempotency_key, job_id)
+            reserved = self.job_repo.reserve_idempotency_key(scope, idempotency_key, resolved_job_id)
             if not reserved:
                 existing_id = self.job_repo.lookup_idempotency_key(scope, idempotency_key)
                 if existing_id:
@@ -62,7 +63,7 @@ class JobService:
 
         corr = correlation_id or get_request_id()
         job = JobRecord(
-            job_id=job_id,
+            job_id=resolved_job_id,
             owner_user_id=owner_user_id,
             job_type=job_type,
             status=JobStatus.QUEUED,

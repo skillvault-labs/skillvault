@@ -3,7 +3,7 @@
 import pytest
 from pydantic import BaseModel, ValidationError
 from botocore.exceptions import ClientError
-from conftest import converse_response
+from tests.conftest import converse_response
 
 from backend.agents.bedrock_client import BedrockClient, AnalysisReport, CompetencyRecord, EvidenceItem
 from backend.security.ai_security import validate_evidence
