@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* SkillVault tokens. Contrast (WCAG 2.2) measured on --bg #F7F6F2:
+   text 16.6:1 · muted 4.9:1 · accent 6.6:1 · success 5.8:1 · warning 5.9:1 · error 7.0:1
+   (spec muted #737373 measured 4.38:1 on --bg, so it was darkened to #6B6B6B for AA). */
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --text: #171717;
+  --muted: #6b6b6b;
+  --accent: #2447d5;
+  --accent-ink: #ffffff;
+  --accent-wash: #eceffb;
+  --divider: #e4e2dc;
+  --success: #2f6b4f;
+  --warning: #7a5a12;
+  --error: #9b2c2c;
+}
+
+@layer base {
+  html { background: var(--bg); color: var(--text); }
+  body { @apply font-sans antialiased; font-feature-settings: 'ss01', 'tnum'; }
+  ::selection { background: var(--accent); color: var(--accent-ink); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { text-underline-offset: 3px; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@layer components {
+  .grid-12 { @apply grid grid-cols-4 gap-x-6 md:grid-cols-8 lg:grid-cols-12; }
+  .page { @apply mx-auto w-full max-w-page px-5 md:px-8; }
+  .eyebrow { @apply text-2xs uppercase text-muted; }
+  .link { @apply text-accent underline decoration-1 hover:decoration-2; }
+  .num { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+@media print {
+  html, body { background: #fff; }
+  .no-print { display: none !important; }
+  a { color: inherit; text-decoration: none; }
+  a[href^="https://github.com"]::after { content: " (" attr(href) ")"; font-size: 9pt; color: #555; word-break: break-all; }
+  section { break-inside: avoid; }
+}
