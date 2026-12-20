@@ -109,7 +109,7 @@ class BedrockClient:
             raise ValueError("Untrusted Mantle endpoint")
 
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(90.0, connect=10.0),
+            timeout=httpx.Timeout(float(os.getenv('BEDROCK_READ_TIMEOUT', '240')), connect=10.0),
             follow_redirects=False
         ) as http:
             response = await http.post(
