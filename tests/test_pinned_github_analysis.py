@@ -117,3 +117,35 @@ def test_unsafe_legacy_api_not_exposed():
         assert client.get("/health").status_code == 200
         assert client.post("/api/v1/repositories/import", json={"repository_url": "https://github.com/example/project"}).status_code == 404
         assert client.get("/api/v1/jobs/fake").status_code == 404
+
+
+def test_public_curl_fallback_only_after_real_httpx_network_failure(monkeypatch):
+    import subprocess
+    import json
+    import os
+
+    seen = []
+    def fake_run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+        assert cmd[0] == 'curl'
+        assert '--http2' in cmd
+        assert cmd[-1] == 'https://api.github.com/repos/example/project'
+        assert 'GITHUB_TOKEN' not in kwargs['env']
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({
+            'private': False, 'visibility': 'public', 'default_branch': 'develop'
+        }), '')
+    monkeypatch.setattr('backend.repositories.github_client.subprocess.run', fake_run)
+    monkeypatch.setenv('GITHUB_TOKEN', 'DO_NOT_PRINT_TEST_TOKEN')
+    monkeypatch.setenv('SKILLVAULT_GITHUB_CURL_FALLBACK', '1')
+    class FailedHTTP:
+        async def get(self, path, params=None):
+            raise httpx.ReadTimeout('offline')
+    metadata = asyncio.run(GitHubClient(token='test-only')._get(
+        FailedHTTP(), '/repos/example/project'
+    ))
+    assert metadata['private'] is False
+    assert len(seen) == 1
+
+def test_curl_fallback_rejects_unsafe_endpoint():
+    with pytest.raises(ValueError):
+        asyncio.run(GitHubClient()._curl_public_get('/users/someone'))

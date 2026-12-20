@@ -19,7 +19,7 @@ async def main():
         if not any(skill.evidence for skill in report.competencies):
             raise ValueError("No validated evidence")
     except Exception as exc:
-        print(f"Live analysis failed ({type(exc).__name__}); check configuration and authorised service access", file=sys.stderr)
+        print(f"Live analysis failed ({type(exc).__name__}); {exc}", file=sys.stderr)
         return 1
     print(f"AWS Mantle live repository analysis passed: {snapshot.commit_sha}")
     print(f"Source files sampled: {len(snapshot.files)} of {snapshot.eligible_files} eligible")
