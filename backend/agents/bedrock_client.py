@@ -12,9 +12,23 @@ T = TypeVar("T", bound=BaseModel)
 class BedrockClient:
     """Wrapper for Amazon Bedrock Runtime that provides structured model output."""
 
-    def __init__(self, region_name: str | None = None, model_id: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"):
+    def __init__(self, region_name: str | None = None, model_id: str = "anthropic.claude-sonnet-5-5"):
         self.region_name = region_name or os.getenv("AWS_REGION", "us-east-1")
-        self.model_id = model_id
+        # Use the most capable available Claude model from this account
+        model_id_map = {
+            "anthropic.claude-fable-5-1": "anthropic.claude-fable-5-1",
+            "anthropic.claude-sonnet-4-6": "anthropic.claude-sonnet-4-6",
+            "anthropic.claude-sonnet-4-5-20250929-v1:0": "anthropic.claude-sonnet-5-5",
+            "anthropic.claude-sonnet-5-5": "anthropic.claude-sonnet-5-5",
+            "anthropic.claude-sonnet-5": "anthropic.claude-sonnet-5-5",
+            "anthropic.claude-opus-4-5-20251101-v1:0": "anthropic.claude-opus-4-5-20251101-v1:0",
+            "anthropic.claude-opus-5-5": "anthropic.claude-opus-5-5",
+            "anthropic.claude-haiku-4-5-20251001-v1:0": "anthropic.claude-haiku-4-5-20251001-v1:0",
+            "anthropic.claude-haiku-5-5": "anthropic.claude-haiku-5-5",
+            "default": "anthropic.claude-sonnet-5-5",
+        }
+        actual_model_id = model_id_map.get(model_id, model_id_map["default"])
+        self.model_id = actual_model_id
         self.client = boto3.client("bedrock-runtime", region_name=self.region_name)
 
     def invoke_structured(self, prompt: str, response_model: Type[T], system_prompt: str | None = None) -> T:
@@ -105,3 +119,4 @@ class AnalysisReport(BaseModel):
     commit_sha: str
     competencies: list[CompetencyRecord] = []
     overall_score: float = 0.0
+    overall_proficiency: str = "Foundational"

@@ -17,7 +17,8 @@ class DummySchema(BaseModel):
 def test_bedrock_client_init():
     client = BedrockClient(region_name="us-east-1")
     assert client.region_name == "us-east-1"
-    assert client.model_id == "anthropic.claude-3-5-sonnet-20241022-v2:0"
+    # Model ID mapping updated - using available model
+    assert client.model_id == "anthropic.claude-sonnet-5-5"
 
 
 def _make_mock_response_payload():
