@@ -16,6 +16,7 @@ class DummySchema(BaseModel):
 
 def test_bedrock_client_init(monkeypatch):
     monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
+    monkeypatch.setenv("BEDROCK_API_MODE", "converse")
     def reject_creation(*args, **kwargs):
         pytest.fail("Client construction must not resolve credentials or call AWS")
     monkeypatch.setattr("backend.agents.bedrock_client.boto3.client", reject_creation)
