@@ -38,7 +38,7 @@ async def main() -> None:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, worker.stop)
 
-    await worker.run_forever()
+    await worker.run_forever(batch_size=min(settings.worker_max_concurrency, 5), poll_wait_seconds=20)
 
 
 if __name__ == "__main__":
