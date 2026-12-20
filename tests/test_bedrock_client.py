@@ -1,9 +1,9 @@
 """Unit tests for Bedrock client and structured output models."""
 
-import json
-
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+from botocore.exceptions import ClientError
+from conftest import converse_response
 
 from backend.agents.bedrock_client import BedrockClient, AnalysisReport, CompetencyRecord, EvidenceItem
 from backend.security.ai_security import validate_evidence
@@ -14,69 +14,80 @@ class DummySchema(BaseModel):
     confidence: float
 
 
-def test_bedrock_client_init():
+def test_bedrock_client_init(monkeypatch):
+    monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
+    def reject_creation(*args, **kwargs):
+        pytest.fail("Client construction must not resolve credentials or call AWS")
+    monkeypatch.setattr("backend.agents.bedrock_client.boto3.client", reject_creation)
     client = BedrockClient(region_name="us-east-1")
     assert client.region_name == "us-east-1"
-    # Model ID may be fallback to sonnet-4.6 if the configured model is not invocable
-    assert client.model_id in ("anthropic.claude-sonnet-5-5", "anthropic.claude-sonnet-4-6")
+    assert client.model_id == "amazon.nova-micro-v1:0"
 
 
-def _make_mock_response_payload():
-    """Build a mock response dict shaped like a real Bedrock response."""
-    response_body = {"content": [{"text": '{"summary": "test summary", "confidence": 0.9}'}]}
-    return response_body
+@pytest.mark.parametrize("model_id", [
+    "global.amazon.nova-2-lite-v1:0",
+    "us.meta.llama3-3-70b-instruct-v1:0",
+    "us.anthropic.claude-sonnet-4-6",
+])
+def test_configured_model_preserved(monkeypatch, runtime_stub, model_id):
+    original, stub = runtime_stub
+    monkeypatch.setenv("BEDROCK_MODEL_ID", model_id)
+    client = BedrockClient(runtime_client=original.client)
+    assert client.model_id == model_id
+    stub.add_response("converse", converse_response('{"summary":"test summary","confidence":0.9}'), {
+        "modelId": model_id,
+        "messages": [{"role": "user", "content": [{"text": "test prompt"}]}],
+        "inferenceConfig": {"maxTokens": 4096, "temperature": 0.1},
+    })
+    assert client.invoke_structured("test prompt", DummySchema).summary == "test summary"
 
 
-def test_bedrock_client_invoke_structured(monkeypatch):
-    """Test that invoke_structured parses a valid model response into the schema."""
-    client = BedrockClient()
-
-    captured_body = {}
-
-    class MockBody:
-        def __init__(self, data):
-            self._data = data
-
-        def read(self):
-            return self._data
-
-    def capture_and_return(modelId=None, body=None, contentType=None, accept=None, **kwargs):
-        captured_body["modelId"] = modelId
-        captured_body["body"] = body
-        captured_body["contentType"] = contentType
-        captured_body["accept"] = accept
-        response_body = _make_mock_response_payload()
-        return {"body": MockBody(json.dumps(response_body).encode())}
-
-    client.client.invoke_model = capture_and_return
-
+def test_bedrock_client_invoke_structured(runtime_stub):
+    """Validate the real SDK request, response parsing and Pydantic schema offline."""
+    client, stub = runtime_stub
+    stub.add_response("converse", converse_response('{"summary":"test summary","confidence":0.9}'), {
+        "modelId": client.model_id,
+        "messages": [{"role": "user", "content": [{"text": "test prompt"}]}],
+        "inferenceConfig": {"maxTokens": 4096, "temperature": 0.1},
+    })
     result = client.invoke_structured("test prompt", DummySchema)
     assert isinstance(result, DummySchema)
     assert result.summary == "test summary"
     assert result.confidence == 0.9
 
 
-def test_bedrock_client_passes_system_prompt(monkeypatch):
-    """Test that system_prompt is included in the model invocation body."""
-    client = BedrockClient()
-    captured = {}
+def test_bedrock_client_passes_system_prompt(runtime_stub):
+    client, stub = runtime_stub
+    stub.add_response("converse", converse_response('{"summary":"test summary","confidence":0.9}'), {
+        "modelId": client.model_id,
+        "messages": [{"role": "user", "content": [{"text": "test prompt"}]}],
+        "inferenceConfig": {"maxTokens": 4096, "temperature": 0.1},
+        "system": [{"text": "You are helpful"}],
+    })
+    assert client.invoke_structured("test prompt", DummySchema, system_prompt="You are helpful").summary == "test summary"
 
-    class MockBody:
-        def __init__(self, data):
-            self._data = data
 
-        def read(self):
-            return self._data
+def test_bedrock_rejection_is_not_hidden(runtime_stub):
+    client, stub = runtime_stub
+    stub.add_client_error("converse", service_error_code="ValidationException",
+                          service_message="Operation not allowed", http_status_code=400)
+    with pytest.raises(ClientError, match="Operation not allowed"):
+        client.invoke_structured("test prompt", DummySchema)
 
-    def capture_and_return(modelId=None, body=None, contentType=None, accept=None, **kwargs):
-        captured["body"] = json.loads(body)
-        response_body = _make_mock_response_payload()
-        return {"body": MockBody(json.dumps(response_body).encode())}
 
-    client.client.invoke_model = capture_and_return
+def test_bedrock_truncated_response_rejected(runtime_stub):
+    client, stub = runtime_stub
+    stub.add_response("converse", converse_response('{"summary":"test summary","confidence":0.9}', stop_reason="max_tokens"))
+    with pytest.raises(ValueError, match="incomplete or blocked"):
+        client.invoke_structured("test prompt", DummySchema)
 
-    client.invoke_structured("test prompt", DummySchema, system_prompt="You are helpful")
-    assert captured["body"].get("system") == "You are helpful"
+
+@pytest.mark.parametrize("response, error", [("not JSON", ValueError), ('{"summary":"missing confidence"}', ValidationError)])
+def test_bad_model_output_rejected(runtime_stub, response, error):
+    client, stub = runtime_stub
+    stub.add_response("converse", converse_response(response))
+    with pytest.raises(error):
+        client.invoke_structured("test prompt", DummySchema)
 
 
 def test_analysis_report_structured_output():

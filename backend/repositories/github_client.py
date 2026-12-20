@@ -5,6 +5,7 @@ import httpx
 from typing import Dict, Any, List, Tuple
 from . import __all__
 
+
 def parse_github_url(url: str) -> Tuple[str, str]:
     if not url or "github.com/" not in url:
         raise ValueError(f"Invalid GitHub repository URL: {url}")
@@ -12,6 +13,7 @@ def parse_github_url(url: str) -> Tuple[str, str]:
     if len(parts) < 2:
         raise ValueError(f"Invalid GitHub repository URL structure: {url}")
     return parts[0], parts[1].split(".git")[0]
+
 
 class GitHubClient:
     def __init__(self, token: str | None = None):
@@ -53,12 +55,12 @@ class GitHubClient:
                     break
             return files
 
-    async def get_file_content(self, owner: str, repo: str, path: str) -> str:
+    async def get_file_content(self, owner: str, repo: str, path: str, default_branch: str = "main") -> str:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
                 f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
                 headers=self.headers,
-                params={"ref": "main"},  # Could be improved to detect default branch
+                params={"ref": default_branch},
                 timeout=10.0
             )
             if resp.status_code != 200:

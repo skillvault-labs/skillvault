@@ -1,15 +1,16 @@
 """Amazon Bedrock client wrapper with structured model output validation.
 
 Provides async (non-blocking) and sync (blocking) model invocation paths.
-Model IDs are mapped to available models in the account.
+The configured Bedrock model ID or inference profile is used unchanged.
 """
 
 import os
 import json
 import asyncio
 import boto3
-from typing import Type, TypeVar, Dict, Any, Optional
+from typing import Type, TypeVar
 from pydantic import BaseModel
+from botocore.config import Config
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -18,38 +19,51 @@ class BedrockClient:
     """Wrapper for Amazon Bedrock Runtime that provides structured model output.
 
     Provides async (non-blocking) and sync (blocking) model invocation paths.
-    Model IDs are mapped to available models in the account.
+    The configured Bedrock model ID or inference profile is used unchanged.
     """
 
-    def __init__(self, region_name: str | None = None, model_id: str | None = None):
-        # Construction must not make a network call or silently switch models.
-        # Explicit model selection permits the user to choose an authorised
-        # Bedrock model ID or inference profile via BEDROCK_MODEL_ID.
-        self.region_name = region_name or os.getenv("AWS_REGION", "us-east-1")
-        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-5-5")
-        self.client = boto3.client("bedrock-runtime", region_name=self.region_name)
+    def __init__(self, region_name: str | None = None, model_id: str | None = None, *, runtime_client=None):
+        # No model probe or permission-dependent fallback during construction.
+        self.region_name = region_name or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
+        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID") or "amazon.nova-micro-v1:0"
+        self._client = runtime_client
+
+    @property
+    def client(self):
+        """Resolve AWS credentials only when the runtime is actually needed."""
+        if self._client is None:
+            self._client = boto3.client(
+                "bedrock-runtime", region_name=self.region_name,
+                config=Config(connect_timeout=10, read_timeout=60,
+                              retries={"mode": "standard", "total_max_attempts": 3}),
+            )
+        return self._client
 
     def _invoke_sync(self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1) -> dict:
-        """Synchronous boto3 call. Must not be called on event loop."""
-        messages = [{"role": "user", "content": prompt}]
-        body = {
-            "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": max_tokens,
-            "messages": messages,
-            "temperature": temperature
+        """Use Bedrock Converse for supported text models, not a Claude-only payload."""
+        request = {
+            "modelId": self.model_id,
+            "messages": [{"role": "user", "content": [{"text": prompt}]}],
+            "inferenceConfig": {"maxTokens": max_tokens, "temperature": temperature},
         }
         if system_prompt:
-            body["system"] = system_prompt
+            request["system"] = [{"text": system_prompt}]
 
-        response = self.client.invoke_model(
-            modelId=self.model_id,
-            body=json.dumps(body),
-            contentType="application/json",
-            accept="application/json"
-        )
-        response_body = json.loads(response["body"].read())
-        response_body["_latency_ms"] = None  # set by caller if needed
-        return response_body
+        # AWS errors propagate; do not fabricate results or retry a different model.
+        response = self.client.converse(**request)
+        if response.get("stopReason") not in ("end_turn", "stop_sequence"):
+            raise ValueError(f"Bedrock response incomplete or blocked: {response.get('stopReason')}")
+        # Retain the wrapper's existing content interface for callers.
+        blocks = response.get("output", {}).get("message", {}).get("content", [])
+        texts = [block["text"] for block in blocks if isinstance(block.get("text"), str)]
+        if not texts:
+            raise ValueError("Bedrock returned no text content")
+        return {
+            "content": [{"text": "".join(texts)}],
+            "stop_reason": response["stopReason"],
+            "usage": response.get("usage", {}),
+            "_latency_ms": response.get("metrics", {}).get("latencyMs"),
+        }
 
     async def invoke_model_async(
         self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1
@@ -93,7 +107,7 @@ class BedrockClient:
             if "```json" in content:
                 json_str = content.split("```json")[1].split("```")[0].strip()
                 return json.loads(json_str)
-            raise ValueError(f"Model response was not valid JSON: {content}")
+            raise ValueError("Model response was not valid JSON") from None
 
     def invoke_structured(self, prompt: str, response_model: Type[T], system_prompt: str | None = None) -> T:
         """Synchronous structured invocation (for contexts without event loop)."""
@@ -102,7 +116,7 @@ class BedrockClient:
         data = self._parse_model_content(content)
         return response_model(**data)
 
-    # Keep the old invoke_model for sync usage
+    # Keep the existing synchronous wrapper for callers.
     def invoke_model(self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1) -> dict:
         """Synchronous model invocation (blocking)."""
         return self._invoke_sync(prompt, system_prompt, max_tokens, temperature)
