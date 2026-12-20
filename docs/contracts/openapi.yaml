@@ -1,0 +1,2579 @@
+openapi: 3.1.0
+info:
+  title: SkillVault API
+  description: SkillVault canonical backend API — authentication, authorisation, DynamoDB
+    single-table persistence, asynchronous SQS jobs, AWS services, observability,
+    and shared contracts across all four team workstreams.
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      tags:
+      - health
+      summary: Liveness Check
+      description: Fast liveness probe (does not hit downstream AWS dependencies).
+      operationId: liveness_check_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /ready:
+    get:
+      tags:
+      - health
+      summary: Readiness Check
+      description: Readiness probe verifying DynamoDB reachability and SQS configuration.
+      operationId: readiness_check_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+  /api/v1/admin/metrics:
+    get:
+      tags:
+      - health
+      summary: Get Metrics
+      description: Return in-process request and error counters (admin only).
+      operationId: get_metrics_api_v1_admin_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Metrics Api V1 Admin Metrics Get
+      security:
+      - HTTPBearer: []
+  /api/v1/auth/me:
+    get:
+      tags:
+      - auth
+      summary: Auth Me
+      description: Return authenticated user profile, Cognito roles, and effective
+        permissions.
+      operationId: auth_me_api_v1_auth_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMeResponse'
+      security:
+      - HTTPBearer: []
+  /api/v1/users/me:
+    get:
+      tags:
+      - auth
+      summary: Get My Profile
+      operationId: get_my_profile_api_v1_users_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+      security:
+      - HTTPBearer: []
+    patch:
+      tags:
+      - auth
+      summary: Update My Profile
+      operationId: update_my_profile_api_v1_users_me_patch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/v1/repositories/import:
+    post:
+      tags:
+      - repositories
+      summary: Import Repository
+      description: 'Validate a GitHub URL, persist the repository, and enqueue an
+        async analysis job.
+
+
+        Supports idempotency via payload ``idempotency_key`` or ``Idempotency-Key``
+        header.'
+      operationId: import_repository_api_v1_repositories_import_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportRepoRequest'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisJobResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/v1/repositories:
+    get:
+      tags:
+      - repositories
+      summary: List Repositories
+      operationId: list_repositories_api_v1_repositories_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 25
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_RepositoryRecord_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/repositories/{repository_id}:
+    get:
+      tags:
+      - repositories
+      summary: Get Repository
+      operationId: get_repository_api_v1_repositories__repository_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: repository_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repository Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - repositories
+      summary: Delete Repository
+      operationId: delete_repository_api_v1_repositories__repository_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: repository_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repository Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/jobs:
+    get:
+      tags:
+      - jobs
+      summary: List My Jobs
+      operationId: list_my_jobs_api_v1_jobs_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 25
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_JobRecord_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/jobs/{job_id}:
+    get:
+      tags:
+      - jobs
+      summary: Get Job Detail
+      operationId: get_job_detail_api_v1_jobs__job_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/analysis/{job_id}:
+    get:
+      tags:
+      - jobs
+      summary: Get Analysis Status
+      description: Compact polling endpoint compatible with Member 2's intelligence
+        contract.
+      operationId: get_analysis_status_api_v1_analysis__job_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/jobs/{job_id}/cancel:
+    post:
+      tags:
+      - jobs
+      summary: Cancel Job
+      operationId: cancel_job_api_v1_jobs__job_id__cancel_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/jobs/{job_id}/retry:
+    post:
+      tags:
+      - jobs
+      summary: Retry Job
+      operationId: retry_job_api_v1_jobs__job_id__retry_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/competencies:
+    get:
+      tags:
+      - verification
+      summary: List Competencies
+      operationId: list_competencies_api_v1_competencies_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: repository_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_CompetencyRecord_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assessments:
+    post:
+      tags:
+      - verification
+      summary: Create Assessment
+      operationId: create_assessment_api_v1_assessments_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssessmentCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssessmentRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - verification
+      summary: List Assessments
+      operationId: list_assessments_api_v1_assessments_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 25
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_AssessmentRecord_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assessments/{assessment_id}:
+    get:
+      tags:
+      - verification
+      summary: Get Assessment
+      operationId: get_assessment_api_v1_assessments__assessment_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: assessment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Assessment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssessmentRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assessments/{assessment_id}/submit:
+    post:
+      tags:
+      - verification
+      summary: Submit Assessment
+      operationId: submit_assessment_api_v1_assessments__assessment_id__submit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: assessment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Assessment Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssessmentSubmissionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssessmentRecord'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/interviews:
+    post:
+      tags:
+      - verification
+      summary: Start Interview
+      operationId: start_interview_api_v1_interviews_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InterviewStartRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - verification
+      summary: List Interviews
+      operationId: list_interviews_api_v1_interviews_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 25
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_InterviewSession_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/interviews/{interview_id}:
+    get:
+      tags:
+      - verification
+      summary: Get Interview
+      operationId: get_interview_api_v1_interviews__interview_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: interview_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Interview Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/interviews/{interview_id}/respond:
+    post:
+      tags:
+      - verification
+      summary: Respond To Interview
+      operationId: respond_to_interview_api_v1_interviews__interview_id__respond_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: interview_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Interview Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InterviewResponseRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/portfolio:
+    get:
+      tags:
+      - portfolio
+      summary: Get My Portfolio
+      description: Return the authenticated candidate's server-computed SkillVault
+        portfolio.
+      operationId: get_my_portfolio_api_v1_portfolio_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillPortfolio'
+      security:
+      - HTTPBearer: []
+  /api/v1/portfolio/share:
+    get:
+      tags:
+      - portfolio
+      summary: List Share Links
+      operationId: list_share_links_api_v1_portfolio_share_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ShareLinkPublicMetadata'
+                type: array
+                title: Response List Share Links Api V1 Portfolio Share Get
+      security:
+      - HTTPBearer: []
+    post:
+      tags:
+      - portfolio
+      summary: Create Share Link
+      operationId: create_share_link_api_v1_portfolio_share_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareLinkCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinkResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/v1/portfolio/share/{share_id}:
+    delete:
+      tags:
+      - portfolio
+      summary: Revoke Share Link
+      operationId: revoke_share_link_api_v1_portfolio_share__share_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: share_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinkPublicMetadata'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/public/portfolios/{share_token}:
+    get:
+      tags:
+      - portfolio
+      summary: Get Public Portfolio
+      description: Serve a privacy-filtered public portfolio for a valid, unrevoked
+        share token.
+      operationId: get_public_portfolio_api_v1_public_portfolios__share_token__get
+      parameters:
+      - name: share_token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Token
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPortfolioView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/portfolio/export:
+    post:
+      tags:
+      - portfolio
+      summary: Export Portfolio
+      description: Snapshot the user's portfolio to S3 (when configured) and enqueue
+        export job.
+      operationId: export_portfolio_api_v1_portfolio_export_post
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortfolioExportResponse'
+      security:
+      - HTTPBearer: []
+  /api/v1/skills:
+    get:
+      tags:
+      - contract
+      summary: List Skills
+      operationId: list_skills_api_v1_skills_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: repository_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_CompetencyRecord_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/skills/{skill_id}/evidence:
+    get:
+      tags:
+      - contract
+      summary: Skill Evidence
+      operationId: skill_evidence_api_v1_skills__skill_id__evidence_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: skill_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Skill Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EvidenceItem'
+                title: Response Skill Evidence Api V1 Skills  Skill Id  Evidence Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/analysis/start:
+    post:
+      tags:
+      - contract
+      summary: Start Analysis
+      description: (Re)start analysis of an already-imported repository owned by the
+        caller.
+      operationId: start_analysis_api_v1_analysis_start_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisStartRequest'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisJobResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/v1/portfolio/publish:
+    post:
+      tags:
+      - contract
+      summary: Publish Portfolio
+      description: Publish at /portfolio/{username}. Requires explicit consent=true;
+        never automatic.
+      operationId: publish_portfolio_api_v1_portfolio_publish_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+    delete:
+      tags:
+      - contract
+      summary: Unpublish Portfolio
+      operationId: unpublish_portfolio_api_v1_portfolio_publish_delete
+      responses:
+        '204':
+          description: Successful Response
+      security:
+      - HTTPBearer: []
+  /api/v1/portfolio/{username}:
+    get:
+      tags:
+      - contract
+      summary: Get Published Portfolio
+      description: Public, unauthenticated, privacy-filtered portfolio. Unpublished
+        -> uniform 404.
+      operationId: get_published_portfolio_api_v1_portfolio__username__get
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Username
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/audit-logs:
+    get:
+      tags:
+      - admin
+      summary: List Audit Logs
+      operationId: list_audit_logs_api_v1_admin_audit_logs_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse_AuditLogEntry_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/jobs/dlq:
+    get:
+      tags:
+      - admin
+      summary: Inspect Dead Letter Queue
+      operationId: inspect_dead_letter_queue_api_v1_admin_jobs_dlq_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: max_messages
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 10
+          minimum: 1
+          default: 10
+          title: Max Messages
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Inspect Dead Letter Queue Api V1 Admin Jobs Dlq Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/webhooks/github:
+    post:
+      tags:
+      - webhooks
+      summary: Github Webhook
+      description: Verify and acknowledge signed GitHub webhook deliveries.
+      operationId: github_webhook_api_v1_webhooks_github_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookAckResponse'
+components:
+  schemas:
+    AnalysisJobResponse:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+          description: Unique identifier for the analysis job
+        repository_id:
+          type: string
+          title: Repository Id
+          description: Internal identifier for the repository
+        job_status:
+          anyOf:
+          - $ref: '#/components/schemas/JobStatus'
+          - type: string
+          title: Job Status
+          description: Current status of the analysis job
+        idempotent_replay:
+          type: boolean
+          title: Idempotent Replay
+          default: false
+      type: object
+      required:
+      - job_id
+      - repository_id
+      - job_status
+      title: AnalysisJobResponse
+      description: Immediate response when queuing a repository analysis job (Member
+        2 compatible).
+    AnalysisStartRequest:
+      properties:
+        repository_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Repository Id
+        idempotency_key:
+          anyOf:
+          - type: string
+            maxLength: 128
+            minLength: 8
+          - type: 'null'
+          title: Idempotency Key
+      additionalProperties: false
+      type: object
+      required:
+      - repository_id
+      title: AnalysisStartRequest
+    AnalysisStatusResponse:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        status:
+          anyOf:
+          - $ref: '#/components/schemas/JobStatus'
+          - type: string
+          title: Status
+        repository_id:
+          type: string
+          title: Repository Id
+        completed_competencies:
+          type: integer
+          title: Completed Competencies
+          default: 0
+        overall_score:
+          type: number
+          title: Overall Score
+          default: 0.0
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+        updated_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated At
+      type: object
+      required:
+      - job_id
+      - status
+      - repository_id
+      title: AnalysisStatusResponse
+      description: Compact polling status response for GET /api/v1/analysis/{job_id}.
+    AssessmentCreateRequest:
+      properties:
+        skill_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Skill Id
+        skill_name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Skill Name
+        repository_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+        difficulty:
+          type: string
+          pattern: ^(foundational|intermediate|proficient|advanced)$
+          title: Difficulty
+          default: intermediate
+      additionalProperties: false
+      type: object
+      required:
+      - skill_id
+      - skill_name
+      title: AssessmentCreateRequest
+      description: Request to start a new practical skill assessment.
+    AssessmentRecord:
+      properties:
+        assessment_id:
+          type: string
+          title: Assessment Id
+        owner_user_id:
+          type: string
+          title: Owner User Id
+        skill_id:
+          type: string
+          title: Skill Id
+        skill_name:
+          type: string
+          title: Skill Name
+        repository_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+        difficulty:
+          type: string
+          title: Difficulty
+          default: intermediate
+        status:
+          $ref: '#/components/schemas/AssessmentStatus'
+          default: in_progress
+        prompt:
+          type: string
+          title: Prompt
+          default: ''
+        submission_text:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submission Text
+        submission_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submission Code
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/AssessmentResult'
+          - type: 'null'
+        created_at:
+          type: string
+          title: Created At
+        submitted_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submitted At
+        updated_at:
+          type: string
+          title: Updated At
+        version:
+          type: integer
+          title: Version
+          default: 1
+      type: object
+      required:
+      - assessment_id
+      - owner_user_id
+      - skill_id
+      - skill_name
+      title: AssessmentRecord
+      description: Persistent practical assessment entity stored in DynamoDB.
+    AssessmentResult:
+      properties:
+        score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Score
+        passed:
+          type: boolean
+          title: Passed
+        feedback:
+          type: string
+          title: Feedback
+          default: ''
+        rubric_scores:
+          additionalProperties:
+            type: number
+          type: object
+          title: Rubric Scores
+        evaluated_at:
+          type: string
+          title: Evaluated At
+      type: object
+      required:
+      - score
+      - passed
+      title: AssessmentResult
+      description: Evaluation outcome produced by Member 3's grading service.
+    AssessmentStatus:
+      type: string
+      enum:
+      - draft
+      - in_progress
+      - submitted
+      - evaluating
+      - graded
+      - expired
+      title: AssessmentStatus
+      description: Lifecycle status for practical skill assessments.
+    AssessmentSubmissionRequest:
+      properties:
+        answer_text:
+          type: string
+          maxLength: 50000
+          minLength: 1
+          title: Answer Text
+        code_snippet:
+          anyOf:
+          - type: string
+            maxLength: 50000
+          - type: 'null'
+          title: Code Snippet
+        language:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Language
+      additionalProperties: false
+      type: object
+      required:
+      - answer_text
+      title: AssessmentSubmissionRequest
+      description: Candidate submission payload for a practical assessment.
+    AttributionStatus:
+      type: string
+      enum:
+      - known
+      - unknown
+      - provisional
+      - commit-verified
+      title: AttributionStatus
+      description: Attribution confidence for code evidence (aligned with Member 2).
+    AuditLogEntry:
+      properties:
+        audit_id:
+          type: string
+          title: Audit Id
+        actor_user_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Actor User Id
+        action:
+          type: string
+          title: Action
+        resource_type:
+          type: string
+          title: Resource Type
+        resource_id:
+          type: string
+          title: Resource Id
+        outcome:
+          type: string
+          title: Outcome
+          default: success
+        request_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Request Id
+        ip_address:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ip Address
+        metadata:
+          additionalProperties: true
+          type: object
+          title: Metadata
+        created_at:
+          type: string
+          title: Created At
+        ttl:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ttl
+      type: object
+      required:
+      - audit_id
+      - action
+      - resource_type
+      - resource_id
+      title: AuditLogEntry
+      description: Immutable security/compliance audit log entry stored in DynamoDB.
+    AuthMeResponse:
+      properties:
+        user:
+          $ref: '#/components/schemas/UserProfile'
+        roles:
+          items:
+            $ref: '#/components/schemas/Role'
+          type: array
+          title: Roles
+        permissions:
+          items:
+            type: string
+          type: array
+          title: Permissions
+      type: object
+      required:
+      - user
+      - roles
+      - permissions
+      title: AuthMeResponse
+      description: Response for GET /api/v1/auth/me.
+    CompetencyRecord:
+      properties:
+        skill_id:
+          type: string
+          title: Skill Id
+        skill_name:
+          type: string
+          title: Skill Name
+        category:
+          type: string
+          title: Category
+        evidence:
+          items:
+            $ref: '#/components/schemas/EvidenceItem'
+          type: array
+          title: Evidence
+        verification_status:
+          anyOf:
+          - $ref: '#/components/schemas/VerificationStatus'
+          - type: string
+          title: Verification Status
+          default: provisional
+        confidence:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Confidence
+          default: 0.8
+        score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Score
+          default: 0.0
+        assessment_topics:
+          items:
+            type: string
+          type: array
+          title: Assessment Topics
+        repository_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+        commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Commit Sha
+        updated_at:
+          type: string
+          title: Updated At
+      type: object
+      required:
+      - skill_id
+      - skill_name
+      - category
+      title: CompetencyRecord
+      description: A detected or verified competency with supporting evidence.
+    CompetencyScoreBreakdown:
+      properties:
+        repository_evidence:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Repository Evidence
+          default: 0.0
+        practical_assessments:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Practical Assessments
+          default: 0.0
+        project_defence_interview:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Project Defence Interview
+          default: 0.0
+        individual_contributions:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Individual Contributions
+          default: 0.0
+        engineering_quality:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Engineering Quality
+          default: 0.0
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        proficiency_level:
+          $ref: '#/components/schemas/ProficiencyLevel'
+          default: Foundational
+      type: object
+      title: CompetencyScoreBreakdown
+      description: Transparent component breakdown explaining a candidate's verified
+        score.
+    DependencyCheck:
+      properties:
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          title: Status
+        latency_ms:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Latency Ms
+        detail:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Detail
+      type: object
+      required:
+      - name
+      - status
+      title: DependencyCheck
+      description: Readiness state for a single downstream dependency.
+    EvidenceItem:
+      properties:
+        file_path:
+          type: string
+          title: File Path
+        start_line:
+          type: integer
+          minimum: 1.0
+          title: Start Line
+        end_line:
+          type: integer
+          minimum: 1.0
+          title: End Line
+        description:
+          type: string
+          title: Description
+        attribution_status:
+          anyOf:
+          - $ref: '#/components/schemas/AttributionStatus'
+          - type: string
+          title: Attribution Status
+          default: unknown
+        commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Commit Sha
+        repository_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+      type: object
+      required:
+      - file_path
+      - start_line
+      - end_line
+      - description
+      title: EvidenceItem
+      description: A single piece of code evidence supporting a competency claim.
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+          default: healthy
+        service:
+          type: string
+          title: Service
+          default: skillvault-backend
+        version:
+          type: string
+          title: Version
+          default: 1.0.0
+        timestamp:
+          type: string
+          title: Timestamp
+      type: object
+      title: HealthResponse
+      description: Liveness check response.
+    ImportRepoRequest:
+      properties:
+        repository_url:
+          type: string
+          title: Repository Url
+          description: Canonical GitHub repository URL
+        idempotency_key:
+          anyOf:
+          - type: string
+            maxLength: 128
+            minLength: 8
+          - type: 'null'
+          title: Idempotency Key
+          description: Optional client-supplied key to deduplicate repeated import
+            requests
+      type: object
+      required:
+      - repository_url
+      title: ImportRepoRequest
+      description: Request payload for importing a GitHub repository (compatible with
+        Member 2).
+    InterviewResponseRequest:
+      properties:
+        answer:
+          type: string
+          maxLength: 20000
+          minLength: 1
+          title: Answer
+      additionalProperties: false
+      type: object
+      required:
+      - answer
+      title: InterviewResponseRequest
+      description: Candidate's answer to the current interview question.
+    InterviewSession:
+      properties:
+        interview_id:
+          type: string
+          title: Interview Id
+        owner_user_id:
+          type: string
+          title: Owner User Id
+        repository_id:
+          type: string
+          title: Repository Id
+        target_skills:
+          items:
+            type: string
+          type: array
+          title: Target Skills
+        status:
+          $ref: '#/components/schemas/InterviewStatus'
+          default: created
+        turns:
+          items:
+            $ref: '#/components/schemas/InterviewTurn'
+          type: array
+          title: Turns
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        summary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Summary
+        created_at:
+          type: string
+          title: Created At
+        completed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Completed At
+        updated_at:
+          type: string
+          title: Updated At
+        version:
+          type: integer
+          title: Version
+          default: 1
+      type: object
+      required:
+      - interview_id
+      - owner_user_id
+      - repository_id
+      title: InterviewSession
+      description: Persistent adaptive interview session entity stored in DynamoDB.
+    InterviewStartRequest:
+      properties:
+        repository_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Repository Id
+        target_skills:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Target Skills
+      additionalProperties: false
+      type: object
+      required:
+      - repository_id
+      title: InterviewStartRequest
+      description: Request to initiate an adaptive project defence interview.
+    InterviewStatus:
+      type: string
+      enum:
+      - created
+      - in_progress
+      - completed
+      - abandoned
+      title: InterviewStatus
+      description: Lifecycle status for adaptive project defence interviews.
+    InterviewTurn:
+      properties:
+        turn_number:
+          type: integer
+          minimum: 1.0
+          title: Turn Number
+        question:
+          type: string
+          title: Question
+        answer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Answer
+        score:
+          anyOf:
+          - type: number
+            maximum: 100.0
+            minimum: 0.0
+          - type: 'null'
+          title: Score
+        feedback:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Feedback
+        referenced_files:
+          items:
+            type: string
+          type: array
+          title: Referenced Files
+        created_at:
+          type: string
+          title: Created At
+      type: object
+      required:
+      - turn_number
+      - question
+      title: InterviewTurn
+      description: Single Q&A exchange inside an adaptive project defence interview.
+    JobRecord:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        owner_user_id:
+          type: string
+          title: Owner User Id
+        job_type:
+          $ref: '#/components/schemas/JobType'
+          default: repository_analysis
+        status:
+          $ref: '#/components/schemas/JobStatus'
+          default: queued
+        repository_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Id
+        repository_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repository Url
+        payload:
+          additionalProperties: true
+          type: object
+          title: Payload
+        result:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Result
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        attempt:
+          type: integer
+          minimum: 0.0
+          title: Attempt
+          default: 0
+        max_attempts:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Max Attempts
+          default: 3
+        completed_competencies:
+          type: integer
+          minimum: 0.0
+          title: Completed Competencies
+          default: 0
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        idempotency_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency Key
+        correlation_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correlation Id
+        created_at:
+          type: string
+          title: Created At
+        started_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Started At
+        completed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Completed At
+        updated_at:
+          type: string
+          title: Updated At
+        next_retry_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Retry At
+        ttl:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ttl
+        version:
+          type: integer
+          title: Version
+          default: 1
+      type: object
+      required:
+      - job_id
+      - owner_user_id
+      title: JobRecord
+      description: Persistent asynchronous job entity stored in DynamoDB.
+    JobStatus:
+      type: string
+      enum:
+      - queued
+      - running
+      - retrying
+      - succeeded
+      - failed
+      - cancelled
+      title: JobStatus
+      description: Strict state machine statuses for asynchronous jobs.
+    JobType:
+      type: string
+      enum:
+      - repository_analysis
+      - assessment_evaluation
+      - interview_evaluation
+      - portfolio_export
+      title: JobType
+      description: Supported asynchronous background job types.
+    PaginatedResponse_AssessmentRecord_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AssessmentRecord'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[AssessmentRecord]
+    PaginatedResponse_AuditLogEntry_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[AuditLogEntry]
+    PaginatedResponse_CompetencyRecord_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CompetencyRecord'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[CompetencyRecord]
+    PaginatedResponse_InterviewSession_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/InterviewSession'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[InterviewSession]
+    PaginatedResponse_JobRecord_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/JobRecord'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[JobRecord]
+    PaginatedResponse_RepositoryRecord_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RepositoryRecord'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        count:
+          type: integer
+          title: Count
+          default: 0
+      type: object
+      title: PaginatedResponse[RepositoryRecord]
+    PortfolioExportResponse:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        status:
+          type: string
+          title: Status
+        download_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Download Url
+        expires_in_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Expires In Seconds
+      type: object
+      required:
+      - job_id
+      - status
+      title: PortfolioExportResponse
+      description: Response for asynchronous portfolio export requests.
+    ProficiencyLevel:
+      type: string
+      enum:
+      - Foundational
+      - Intermediate
+      - Proficient
+      - Advanced
+      title: ProficiencyLevel
+      description: Proficiency band derived from overall weighted score.
+    PublicPortfolioView:
+      properties:
+        display_name:
+          type: string
+          title: Display Name
+          default: ''
+        headline:
+          type: string
+          title: Headline
+          default: ''
+        github_username:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Github Username
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        overall_proficiency:
+          $ref: '#/components/schemas/ProficiencyLevel'
+          default: Foundational
+        score_breakdown:
+          $ref: '#/components/schemas/CompetencyScoreBreakdown'
+        competencies:
+          items:
+            $ref: '#/components/schemas/CompetencyRecord'
+          type: array
+          title: Competencies
+        repositories:
+          items:
+            $ref: '#/components/schemas/RepositorySummary'
+          type: array
+          title: Repositories
+        generated_at:
+          type: string
+          title: Generated At
+      type: object
+      required:
+      - scope
+      title: PublicPortfolioView
+      description: 'Privacy-safe read-only portfolio served via valid share token.
+
+
+        Explicitly excludes email, internal user_id, audit trails, raw secrets,
+
+        and private job errors.'
+    PublishRequest:
+      properties:
+        username:
+          type: string
+          maxLength: 40
+          minLength: 3
+          title: Username
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+          default: verified_skills
+        consent:
+          type: boolean
+          title: Consent
+          description: 'Must be true: explicit consent to publish publicly'
+      additionalProperties: false
+      type: object
+      required:
+      - username
+      - consent
+      title: PublishRequest
+    PublishResponse:
+      properties:
+        username:
+          type: string
+          title: Username
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+        public_path:
+          type: string
+          title: Public Path
+        consented_at:
+          type: string
+          title: Consented At
+      type: object
+      required:
+      - username
+      - scope
+      - public_path
+      - consented_at
+      title: PublishResponse
+    ReadinessResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+        service:
+          type: string
+          title: Service
+          default: skillvault-backend
+        version:
+          type: string
+          title: Version
+          default: 1.0.0
+        environment:
+          type: string
+          title: Environment
+        checks:
+          items:
+            $ref: '#/components/schemas/DependencyCheck'
+          type: array
+          title: Checks
+        timestamp:
+          type: string
+          title: Timestamp
+      type: object
+      required:
+      - status
+      - environment
+      title: ReadinessResponse
+      description: Readiness probe response including downstream dependency status.
+    RepositoryRecord:
+      properties:
+        repository_id:
+          type: string
+          title: Repository Id
+        owner_user_id:
+          type: string
+          title: Owner User Id
+        repository_url:
+          type: string
+          title: Repository Url
+        github_owner:
+          type: string
+          title: Github Owner
+        github_repo:
+          type: string
+          title: Github Repo
+        default_branch:
+          type: string
+          title: Default Branch
+          default: main
+        latest_commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Commit Sha
+        status:
+          $ref: '#/components/schemas/RepositoryStatus'
+          default: pending
+        latest_job_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Job Id
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        competency_count:
+          type: integer
+          minimum: 0.0
+          title: Competency Count
+          default: 0
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+        version:
+          type: integer
+          title: Version
+          default: 1
+      type: object
+      required:
+      - repository_id
+      - owner_user_id
+      - repository_url
+      - github_owner
+      - github_repo
+      title: RepositoryRecord
+      description: Persistent repository entity stored in DynamoDB.
+    RepositoryStatus:
+      type: string
+      enum:
+      - pending
+      - analyzing
+      - analyzed
+      - failed
+      title: RepositoryStatus
+      description: Lifecycle status of an imported GitHub repository.
+    RepositorySummary:
+      properties:
+        repository_id:
+          type: string
+          title: Repository Id
+        repository_url:
+          type: string
+          title: Repository Url
+        github_owner:
+          type: string
+          title: Github Owner
+        github_repo:
+          type: string
+          title: Github Repo
+        default_branch:
+          type: string
+          title: Default Branch
+        latest_commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Commit Sha
+        status:
+          $ref: '#/components/schemas/RepositoryStatus'
+        overall_score:
+          type: number
+          title: Overall Score
+          default: 0.0
+        competency_count:
+          type: integer
+          title: Competency Count
+          default: 0
+        updated_at:
+          type: string
+          title: Updated At
+      type: object
+      required:
+      - repository_id
+      - repository_url
+      - github_owner
+      - github_repo
+      - default_branch
+      - status
+      - updated_at
+      title: RepositorySummary
+      description: Lightweight repository representation for portfolio and list views.
+    Role:
+      type: string
+      enum:
+      - candidate
+      - recruiter
+      - admin
+      title: Role
+      description: Platform RBAC roles mapped from Cognito groups.
+    ShareLinkCreateRequest:
+      properties:
+        label:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Label
+          default: Public Portfolio
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+          default: verified_skills
+        expires_in_days:
+          type: integer
+          maximum: 365.0
+          minimum: 1.0
+          title: Expires In Days
+          default: 30
+      additionalProperties: false
+      type: object
+      title: ShareLinkCreateRequest
+      description: Request to create a revocable shareable portfolio link.
+    ShareLinkPublicMetadata:
+      properties:
+        share_id:
+          type: string
+          title: Share Id
+        label:
+          type: string
+          title: Label
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+        revoked:
+          type: boolean
+          title: Revoked
+        expires_at:
+          type: string
+          title: Expires At
+        created_at:
+          type: string
+          title: Created At
+        access_count:
+          type: integer
+          title: Access Count
+          default: 0
+        last_accessed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Accessed At
+      type: object
+      required:
+      - share_id
+      - label
+      - scope
+      - revoked
+      - expires_at
+      - created_at
+      title: ShareLinkPublicMetadata
+      description: Owner-facing metadata returned when listing share links.
+    ShareLinkResponse:
+      properties:
+        share_id:
+          type: string
+          title: Share Id
+        token:
+          type: string
+          title: Token
+        share_url:
+          type: string
+          title: Share Url
+        label:
+          type: string
+          title: Label
+        scope:
+          $ref: '#/components/schemas/ShareScope'
+        expires_at:
+          type: string
+          title: Expires At
+      type: object
+      required:
+      - share_id
+      - token
+      - share_url
+      - label
+      - scope
+      - expires_at
+      title: ShareLinkResponse
+      description: Returned ONCE upon creation with the raw share token and URL.
+    ShareScope:
+      type: string
+      enum:
+      - summary
+      - verified_skills
+      - full_public
+      title: ShareScope
+      description: Visibility scope for public shareable portfolio links.
+    SkillPortfolio:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        display_name:
+          type: string
+          title: Display Name
+          default: ''
+        headline:
+          type: string
+          title: Headline
+          default: ''
+        github_username:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Github Username
+        overall_score:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Overall Score
+          default: 0.0
+        overall_proficiency:
+          $ref: '#/components/schemas/ProficiencyLevel'
+          default: Foundational
+        score_breakdown:
+          $ref: '#/components/schemas/CompetencyScoreBreakdown'
+        repositories:
+          items:
+            $ref: '#/components/schemas/RepositorySummary'
+          type: array
+          title: Repositories
+        competencies:
+          items:
+            $ref: '#/components/schemas/CompetencyRecord'
+          type: array
+          title: Competencies
+        verified_competency_count:
+          type: integer
+          title: Verified Competency Count
+          default: 0
+        total_competency_count:
+          type: integer
+          title: Total Competency Count
+          default: 0
+        updated_at:
+          type: string
+          title: Updated At
+      type: object
+      required:
+      - user_id
+      title: SkillPortfolio
+      description: Authenticated owner's full SkillVault portfolio view.
+    UserProfile:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+        display_name:
+          type: string
+          title: Display Name
+          default: ''
+        headline:
+          type: string
+          title: Headline
+          default: ''
+        github_username:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Github Username
+        roles:
+          items:
+            $ref: '#/components/schemas/Role'
+          type: array
+          title: Roles
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+        version:
+          type: integer
+          title: Version
+          default: 1
+      type: object
+      required:
+      - user_id
+      title: UserProfile
+      description: Persistent user profile stored in DynamoDB.
+    UserUpdateRequest:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 1
+          - type: 'null'
+          title: Display Name
+        headline:
+          anyOf:
+          - type: string
+            maxLength: 240
+          - type: 'null'
+          title: Headline
+        github_username:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$
+          - type: 'null'
+          title: Github Username
+      additionalProperties: false
+      type: object
+      title: UserUpdateRequest
+      description: Fields a user may update on their own profile.
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    VerificationStatus:
+      type: string
+      enum:
+      - provisional
+      - insufficient_evidence
+      - evidence_validated
+      - assessment_verified
+      - interview_verified
+      - verified
+      - disputed
+      title: VerificationStatus
+      description: Verification state for a detected or assessed competency.
+    WebhookAckResponse:
+      properties:
+        received:
+          type: boolean
+          title: Received
+          default: true
+        delivery_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Delivery Id
+        event:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Event
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+      type: object
+      title: WebhookAckResponse
+      description: Acknowledgement returned for verified inbound webhooks.
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer

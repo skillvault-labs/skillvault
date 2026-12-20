@@ -1,6 +1,7 @@
 """Unit tests for GitHub repository client."""
 
 import pytest
+
 from backend.repositories.github_client import GitHubClient, parse_github_url
 
 

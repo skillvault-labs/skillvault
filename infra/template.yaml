@@ -1,0 +1,479 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: SkillVault Backend Infrastructure (Member 4) - DynamoDB, SQS+DLQ, S3, Cognito, KMS, EventBridge, IAM, Observability
+
+Parameters:
+  Environment:
+    Type: String
+    Default: staging
+    AllowedValues:
+      - dev
+      - staging
+      - production
+  AllowedCorsOrigins:
+    Type: String
+    Default: https://app.skillvault.dev
+  AlarmEmail:
+    Type: String
+    Default: ""
+  BedrockApiMode:
+    Type: String
+    Default: mantle
+    AllowedValues:
+      - mantle
+      - converse
+  BedrockModelId:
+    Type: String
+    Default: openai.gpt-oss-120b
+  BedrockReadTimeout:
+    Type: Number
+    Default: 240
+
+Conditions:
+  IsProduction: !Equals [!Ref Environment, production]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Resources:
+  # --- KMS Encryption Key ---
+  SkillVaultKmsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub "SkillVault CMK for ${Environment}"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnableRootAccountPermissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+
+  SkillVaultKmsAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/skillvault-${Environment}"
+      TargetKeyId: !Ref SkillVaultKmsKey
+
+  # --- DynamoDB Single-Table ---
+  SkillVaultTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "SkillVaultTable-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref SkillVaultKmsKey
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      DeletionProtectionEnabled: !If [IsProduction, true, false]
+      Tags:
+        - Key: Project
+          Value: SkillVault
+        - Key: Environment
+          Value: !Ref Environment
+
+  # --- SQS Async Jobs & DLQ ---
+  JobDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "skillvault-jobs-dlq-${Environment}"
+      KmsMasterKeyId: !Ref SkillVaultKmsKey
+      MessageRetentionPeriod: 1209600 # 14 days
+
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "skillvault-jobs-${Environment}"
+      KmsMasterKeyId: !Ref SkillVaultKmsKey
+      VisibilityTimeout: 600
+      MessageRetentionPeriod: 345600 # 4 days
+      ReceiveMessageWaitTimeSeconds: 10
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JobDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  # --- S3 Artifacts Bucket ---
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub "skillvault-artifacts-${AWS::AccountId}-${Environment}"
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref SkillVaultKmsKey
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireExportsAfter30Days
+            Prefix: "users/"
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpirationInDays: 14
+
+  ArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ArtifactsBucket.Arn
+              - !Sub "${ArtifactsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # --- Amazon Cognito User Pool & RBAC Groups ---
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "skillvault-users-${Environment}"
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      UserPoolAddOns:
+        AdvancedSecurityMode: ENFORCED
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "skillvault-web-${Environment}"
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+
+  CandidateGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: candidate
+      Description: Default candidate role
+      UserPoolId: !Ref UserPool
+      Precedence: 10
+
+  RecruiterGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: recruiter
+      Description: Recruiter viewing shared portfolios
+      UserPoolId: !Ref UserPool
+      Precedence: 5
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      Description: Platform administrators
+      UserPoolId: !Ref UserPool
+      Precedence: 1
+
+  # --- EventBridge Bus & Alarms Topic ---
+  SkillVaultEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "skillvault-events-${Environment}"
+
+  NotificationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "skillvault-notifications-${Environment}"
+      KmsMasterKeyId: !Ref SkillVaultKmsKey
+
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      Protocol: email
+      TopicArn: !Ref NotificationsTopic
+      Endpoint: !Ref AlarmEmail
+
+  # --- Least-Privilege Execution Role ---
+  BackendExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "skillvault-backend-role-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SkillVaultBackendLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DynamoDBTableAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:BatchGetItem
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:DescribeTable
+                Resource:
+                  - !GetAtt SkillVaultTable.Arn
+                  - !Sub "${SkillVaultTable.Arn}/index/*"
+              - Sid: SQSJobQueueAccess
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                  - sqs:ChangeMessageVisibility
+                Resource:
+                  - !GetAtt JobQueue.Arn
+                  - !GetAtt JobDeadLetterQueue.Arn
+              - Sid: S3ArtifactsAccess
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${ArtifactsBucket.Arn}/users/*"
+              - Sid: EventBridgePublish
+                Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt SkillVaultEventBus.Arn
+              - Sid: SNSPublish
+                Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref NotificationsTopic
+              - Sid: SecretsRead
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:skillvault/${Environment}/*"
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/skillvault/${Environment}/*"
+              - Sid: KMSAccess
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey
+                Resource: !GetAtt SkillVaultKmsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Sub "arn:aws:bedrock:${AWS::Region}::foundation-model/*"
+
+  # --- CloudWatch Log Group & Alarms ---
+  BackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/skillvault/${Environment}/backend"
+      RetentionInDays: 30
+      KmsKeyId: !GetAtt SkillVaultKmsKey.Arn
+
+  DlqDepthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "skillvault-${Environment}-dlq-nonempty"
+      AlarmDescription: Alerts when asynchronous jobs land in the dead-letter queue
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt JobDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref NotificationsTopic
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "skillvault-${Environment}-api-5xx"
+      AlarmDescription: Alerts on elevated backend HTTP 5xx errors
+      Namespace: SkillVault/Backend
+      MetricName: Error5xx
+      Dimensions:
+        - Name: Service
+          Value: skillvault-backend
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref NotificationsTopic
+
+  DynamoDbThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "skillvault-${Environment}-dynamodb-throttles"
+      AlarmDescription: Alerts when DynamoDB requests are throttled
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref SkillVaultTable
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref NotificationsTopic
+
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "SkillVault-${Environment}"
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Requests & Errors",
+                "metrics": [
+                  ["SkillVault/Backend", "RequestCount", "Service", "skillvault-backend", "Environment", "${Environment}"],
+                  [".", "Error4xx", ".", ".", ".", "."],
+                  [".", "Error5xx", ".", ".", ".", "."]
+                ],
+                "period": 60, "stat": "Sum", "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Latency (ms)",
+                "metrics": [
+                  ["SkillVault/Backend", "LatencyMs", "Service", "skillvault-backend", "Environment", "${Environment}", {"stat": "p95"}],
+                  ["...", {"stat": "Average"}]
+                ],
+                "period": 60, "region": "${AWS::Region}"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 24, "height": 6,
+              "properties": {
+                "title": "SQS Queue & DLQ Depth",
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${JobQueue.QueueName}"],
+                  [".", "ApproximateNumberOfMessagesVisible", "QueueName", "${JobDeadLetterQueue.QueueName}"]
+                ],
+                "period": 60, "stat": "Maximum", "region": "${AWS::Region}"
+              }
+            }
+          ]
+        }
+
+Outputs:
+  TableName:
+    Value: !Ref SkillVaultTable
+  JobQueueUrl:
+    Value: !Ref JobQueue
+  JobDeadLetterQueueUrl:
+    Value: !Ref JobDeadLetterQueue
+  ArtifactsBucketName:
+    Value: !Ref ArtifactsBucket
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  EventBusName:
+    Value: !Ref SkillVaultEventBus
+  ExecutionRoleArn:
+    Value: !GetAtt BackendExecutionRole.Arn
+  KmsKeyArn:
+    Value: !GetAtt SkillVaultKmsKey.Arn

@@ -1,7 +1,6 @@
 """Tests for AI security: prompt injection defense and secret redaction."""
 
-import pytest
-from backend.security.ai_security import sanitize_prompt, redact_secrets, validate_evidence
+from backend.security.ai_security import redact_secrets, sanitize_prompt, validate_evidence
 
 
 def test_sanitize_prompt_neutralizes_injection():
@@ -84,3 +83,11 @@ def test_validate_evidence_start_after_end():
         "attribution_status": "unknown"
     }
     assert validate_evidence(evidence, file_contents) is False
+
+
+def test_multiline_redaction_preserves_evidence_line_numbers():
+    source = "password =\nsecret123\nprint(42)"
+    result = redact_secrets(source)
+    assert "secret123" not in result
+    assert len(result.splitlines()) == len(source.splitlines())
+    assert result.splitlines()[2] == "print(42)"

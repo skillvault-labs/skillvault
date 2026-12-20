@@ -1,22 +1,8 @@
-"""SkillVault AI & Repository Intelligence FastAPI application."""
-
+"""Health-only until Member 4's authenticated canonical application is integrated."""
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.intelligence_router import router as intelligence_router
-
-app = FastAPI(title="SkillVault AI & Repository Intelligence", version="1.0.0")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(intelligence_router)
+app = FastAPI(title="SkillVault AI service", version="1.0.0")
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "service": "skillvault-ai-intelligence"}
+    return {"status": "healthy", "service": "skillvault-ai-intelligence", "analysis_api": "disabled_pending_auth_integration"}

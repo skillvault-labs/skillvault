@@ -1,6 +1,8 @@
 """Opt-in paid AWS integration test; never uses canned model responses."""
 import os
+
 import pytest
+
 from backend.agents.bedrock_client import BedrockClient
 from backend.agents.strands_supervisor import SupervisorAgent
 

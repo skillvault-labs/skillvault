@@ -1,8 +1,7 @@
 """AI security: prompt injection defense, secret redaction, and evidence validation."""
 
 import re
-from typing import Dict, Any
-
+from typing import Any
 
 # Regex patterns for detecting direct/indirect prompt injection attempts
 PROMPT_INJECTION_PATTERNS = [
@@ -39,7 +38,7 @@ def sanitize_prompt(text: str) -> str:
     """
     cleaned = text
     for pattern in PROMPT_INJECTION_PATTERNS:
-        cleaned = pattern.sub("[POTENTIAL_INJECTION_NEUTRALIZED]", cleaned)
+        cleaned = pattern.sub(lambda m: "[POTENTIAL_INJECTION_NEUTRALIZED]" + "".join(re.findall(r"\r\n|\r|\n", m.group())), cleaned)
     return cleaned
 
 
@@ -54,11 +53,11 @@ def redact_secrets(text: str) -> str:
     """
     redacted = text
     for pattern in SECRET_PATTERNS:
-        redacted = pattern.sub("[REDACTED]", redacted)
+        redacted = pattern.sub(lambda m: "[REDACTED]" + "".join(re.findall(r"\r\n|\r|\n", m.group())), redacted)
     return redacted
 
 
-def validate_evidence(evidence: Dict[str, Any], file_contents: Dict[str, str]) -> bool:
+def validate_evidence(evidence: dict[str, Any], file_contents: dict[str, str]) -> bool:
     """Validate that evidence references an existing file with a valid line range.
 
     Evidence validation confirms that a competency claim is anchored to real,
@@ -83,7 +82,4 @@ def validate_evidence(evidence: Dict[str, Any], file_contents: Dict[str, str]) -
     start_line = evidence.get("start_line", 1)
     end_line = evidence.get("end_line", len(lines))
 
-    if start_line < 1 or end_line > len(lines) or start_line > end_line:
-        return False
-
-    return True
+    return not (start_line < 1 or end_line > len(lines) or start_line > end_line)

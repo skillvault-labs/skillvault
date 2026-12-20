@@ -1,0 +1,20 @@
+[project]
+name = "skillvault-backend"
+version = "1.0.0"
+description = "SkillVault backend infrastructure, shared contracts, auth, DynamoDB, async jobs, and AWS services"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008", "E501"]

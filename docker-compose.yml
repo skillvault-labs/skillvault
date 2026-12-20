@@ -1,0 +1,78 @@
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  localstack:
+    image: localstack/localstack:3.8
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=sqs,s3,events,secretsmanager,ssm
+      - AWS_DEFAULT_REGION=us-east-1
+      - DEBUG=0
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.example
+    environment:
+      - ENVIRONMENT=local
+      - AUTH_MODE=dev
+      - DEV_JWT_SECRET=local-dev-only-change-me-32-bytes-minimum
+      - AWS_REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=local
+      - AWS_SECRET_ACCESS_KEY=local
+      - DYNAMODB_ENDPOINT_URL=http://dynamodb-local:8000
+      - SQS_ENDPOINT_URL=http://localstack:4566
+      - S3_ENDPOINT_URL=http://localstack:4566
+      - DYNAMODB_TABLE_NAME=SkillVaultTable
+      - SQS_JOB_QUEUE_URL=http://localstack:4566/000000000000/skillvault-jobs
+      - SQS_DLQ_URL=http://localstack:4566/000000000000/skillvault-jobs-dlq
+      - S3_ARTIFACTS_BUCKET=skillvault-artifacts-local
+    depends_on:
+      - dynamodb-local
+      - localstack
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "-m", "backend.jobs.run_worker"]
+    environment:
+      - ENVIRONMENT=local
+      - AWS_REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=local
+      - AWS_SECRET_ACCESS_KEY=local
+      - DYNAMODB_ENDPOINT_URL=http://dynamodb-local:8000
+      - SQS_ENDPOINT_URL=http://localstack:4566
+      - S3_ENDPOINT_URL=http://localstack:4566
+      - DYNAMODB_TABLE_NAME=SkillVaultTable
+      - SQS_JOB_QUEUE_URL=http://localstack:4566/000000000000/skillvault-jobs
+      - SQS_DLQ_URL=http://localstack:4566/000000000000/skillvault-jobs-dlq
+      - BEDROCK_API_MODE=${BEDROCK_API_MODE:-mantle}
+      - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-openai.gpt-oss-120b}
+      - BEDROCK_READ_TIMEOUT=${BEDROCK_READ_TIMEOUT:-240}
+      - BEDROCK_MAX_TOKENS=${BEDROCK_MAX_TOKENS:-4096}
+      - BEDROCK_TEMPERATURE=${BEDROCK_TEMPERATURE:-0.1}
+      - AWS_BEARER_TOKEN_BEDROCK=${AWS_BEARER_TOKEN_BEDROCK:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+    depends_on:
+      - dynamodb-local
+      - localstack
