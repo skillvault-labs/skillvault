@@ -21,37 +21,13 @@ class BedrockClient:
     Model IDs are mapped to available models in the account.
     """
 
-    def __init__(self, region_name: str | None = None, model_id: str = "anthropic.claude-sonnet-5-5"):
+    def __init__(self, region_name: str | None = None, model_id: str | None = None):
+        # Construction must not make a network call or silently switch models.
+        # Explicit model selection permits the user to choose an authorised
+        # Bedrock model ID or inference profile via BEDROCK_MODEL_ID.
         self.region_name = region_name or os.getenv("AWS_REGION", "us-east-1")
-        # Use the most capable available Claude model from this account
-        model_id_map = {
-            "anthropic.claude-fable-5-1": "anthropic.claude-fable-5-1",
-            "anthropic.claude-sonnet-4-6": "anthropic.claude-sonnet-4-6",
-            "anthropic.claude-sonnet-4-5-20250929-v1:0": "anthropic.claude-sonnet-5-5",
-            "anthropic.claude-sonnet-5-5": "anthropic.claude-sonnet-5-5",
-            "anthropic.claude-sonnet-5": "anthropic.claude-sonnet-5-5",
-            "anthropic.claude-opus-4-5-20251101-v1:0": "anthropic.claude-opus-4-5-20251101-v1:0",
-            "anthropic.claude-opus-5-5": "anthropic.claude-opus-5-5",
-            "anthropic.claude-haiku-4-5-20251001-v1:0": "anthropic.claude-haiku-4-5-20251001-v1:0",
-            "anthropic.claude-haiku-5-5": "anthropic.claude-haiku-5-5",
-            "default": "anthropic.claude-sonnet-5-5",
-        }
-        actual_model_id = model_id_map.get(model_id, model_id_map["default"])
-        self.model_id = actual_model_id
+        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-5-5")
         self.client = boto3.client("bedrock-runtime", region_name=self.region_name)
-
-        # Verify model is invocable; if not, fall back to sonnet-4.6 which has
-        # broader permissions in most accounts. Do this once at init time.
-        try:
-            self.client.invoke_model(
-                modelId=self.model_id,
-                body=json.dumps({"messages": [{"role": "user", "content": "test"}], "max_tokens": 1}),
-                contentType="application/json",
-                accept="application/json",
-            )
-        except Exception:
-            # Fall back to sonnet-4.6 which has broader permissions in most accounts
-            self.model_id = "anthropic.claude-sonnet-4-6"
 
     def _invoke_sync(self, prompt: str, system_prompt: str | None = None, max_tokens: int = 4096, temperature: float = 0.1) -> dict:
         """Synchronous boto3 call. Must not be called on event loop."""

@@ -6,13 +6,48 @@ from backend.agents.strands_supervisor import SupervisorAgent
 from backend.agents.bedrock_client import AnalysisReport, CompetencyRecord, EvidenceItem
 
 
+class DeterministicBedrock:
+    """Unit-test-only provider boundary. Production continues using AWS Bedrock."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def invoke_structured_async(self, prompt, response_model, system_prompt=None):
+        import re
+
+        self.calls += 1
+        repo = re.search(r"^Repository: (.+)$", prompt, re.MULTILINE)
+        commit = re.search(r"^Commit: (.+)$", prompt, re.MULTILINE)
+        assert repo is not None and commit is not None
+        path = "src/auth.py" if "src/auth.py:" in prompt else "main.py"
+        return response_model(
+            repository_id=repo.group(1),
+            commit_sha=commit.group(1),
+            competencies=[
+                CompetencyRecord(
+                    skill_id="python",
+                    skill_name="Python",
+                    category="Programming",
+                    evidence=[EvidenceItem(
+                        file_path=path,
+                        start_line=1,
+                        end_line=1,
+                        description="Python source file",
+                        attribution_status="unknown",
+                    )],
+                    confidence=0.8,
+                )
+            ],
+        )
+
+
 def test_supervisor_agent_init():
     agent = SupervisorAgent()
     assert agent.bedrock is not None
 
 
 def test_supervisor_analyze_repository_basic():
-    agent = SupervisorAgent()
+    agent = SupervisorAgent(bedrock_client=DeterministicBedrock())
 
     file_contents = {"main.py": "print('hello world')\n" * 5}
     report = agent.analyze_repository("repo_1", "abc123", file_contents)
@@ -24,7 +59,7 @@ def test_supervisor_analyze_repository_basic():
 
 
 def test_supervisor_analyze_repository_with_evidence():
-    agent = SupervisorAgent()
+    agent = SupervisorAgent(bedrock_client=DeterministicBedrock())
 
     file_contents = {"src/auth.py": "def hmac_validate():\n    return True\n"}
     report = agent.analyze_repository("repo_2", "sha456", file_contents)
@@ -72,7 +107,7 @@ def test_supervisor_update_confidence():
 
 
 def test_supervisor_analysis_versions():
-    agent = SupervisorAgent()
+    agent = SupervisorAgent(bedrock_client=DeterministicBedrock())
 
     file_contents = {"main.py": "print('hello')"}
     report1 = agent.analyze_repository("repo_3", "sha1", file_contents)
