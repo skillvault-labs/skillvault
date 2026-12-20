@@ -98,8 +98,8 @@ def test_actual_strands_mantle_analysis_of_pinned_snapshot(monkeypatch):
     result, snapshot = asyncio.run(analyze_github_repository("r1", "https://github.com/example/project",
         github=GitHubClient(transport=transport), supervisor=SupervisorAgent(client)))
     assert len(mantle_calls) == 2
-    assert mantle_calls[0]["max_output_tokens"] == 1024
-    assert mantle_calls[1]["max_output_tokens"] == 4096
+    assert mantle_calls[0]["max_output_tokens"] == 4096
+    assert mantle_calls[1]["max_output_tokens"] == 8192
     assert "Python function observations" in mantle_calls[1]["input"]
     assert "do not include" not in mantle_calls[1]["input"]
     assert client.total_calls == 2 and client.token_usage == 60
