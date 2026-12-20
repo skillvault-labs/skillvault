@@ -46,20 +46,10 @@ def import_repository(payload: ImportRepoRequest, background_tasks: BackgroundTa
     if not payload.repository_url:
         raise HTTPException(status_code=400, detail="Repository URL is required")
 
-    # Validate GitHub repository URL format
-    owner, repo = None, None
     try:
-        if "github.com" in payload.repository_url:
-            url_parts = payload.repository_url.rstrip("/").split("/")
-            if len(url_parts) >= 2:
-                owner = url_parts[-2]
-                repo = url_parts[-1].split(".git")[0] if url_parts[-1].endswith(".git") else url_parts[-1]
-            if not owner or not repo:
-                raise ValueError("Invalid repository URL format")
+        owner, repo = parse_github_url(payload.repository_url)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid repository URL format")
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid repository URL format")
+        raise HTTPException(status_code=400, detail="Invalid repository URL format") from None
 
     job_id = str(uuid.uuid4())
     repository_id = str(uuid.uuid4())
@@ -154,43 +144,10 @@ async def _start_analysis_job(
         JOBS_DB[job_id]["status"] = "running"
         JOBS_DB[job_id]["started_at"] = time.time()
 
-        # Step 1: Initialize GitHub client
-        github_client = GitHubClient()
-
-        # Step 2: Fetch repository metadata to get default branch and commit SHA
-        metadata = await github_client.get_repository_metadata(owner, repo)
-        default_branch = metadata.get("default_branch", "main")
-        commit_sha = metadata.get("commit_sha", "unknown") or metadata.get("sha", "unknown")
-
-        # Step 3: Fetch repository files using resolved default branch
-        repo_files = await github_client.get_repository_files(owner, repo)
-
-        # Step 4: Build file contents dict (text files only, size-limited)
-        file_contents: Dict[str, str] = {}
-        for file_item in repo_files[:50]:  # Limit to 50 files for MVP
-            path = file_item.get("path", "")
-            if file_item.get("type") != "file":
-                continue
-            # Skip binary/generated files
-            if any(skip in path.lower() for skip in [".git/", "node_modules/", "dist/", "build/", ".pyc"]):
-                continue
-            try:
-                content = await github_client.get_file_content(owner, repo, path, default_branch)
-                # Limit file size to prevent excessive token usage
-                if len(content) > 5000:
-                    content = content[:5000] + "... [truncated]"
-                file_contents[path] = content
-            except Exception as e:
-                logger.warning("Failed to fetch file %s: %s", path, e)
-                continue
-
-        # Step 5: Run supervisor agent with async Bedrock inference
-        supervisor = SupervisorAgent()
-        analysis_report = await supervisor.analyze_repository_async(
-            repository_id=repository_id,
-            commit_sha=commit_sha,
-            file_contents=file_contents,
-        )
+        from backend.agents.repository_analysis import analyze_github_repository
+        analysis_report, snapshot = await analyze_github_repository(repository_id, repository_url)
+        JOBS_DB[job_id]["commit_sha"] = snapshot.commit_sha
+        JOBS_DB[job_id]["default_branch"] = snapshot.default_branch
 
         # Step 5.5: Verify job ownership before updating state
         # In production, this would check against Member 4's auth interface
@@ -222,10 +179,10 @@ async def _start_analysis_job(
         )
 
     except Exception as e:
-        logger.error("Analysis job %s failed: %s", job_id, e)
+        logger.error("Analysis job %s failed: %s", job_id, type(e).__name__)
         JOBS_DB[job_id]["status"] = "failed"
         JOBS_DB[job_id]["completed_at"] = time.time()
-        JOBS_DB[job_id]["error"] = str(e)
+        JOBS_DB[job_id]["error"] = "Repository analysis failed; check service logs"
         JOBS_DB[job_id]["overall_score"] = 0.0
         JOBS_DB[job_id]["competencies"] = 0
 

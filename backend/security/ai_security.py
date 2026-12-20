@@ -39,7 +39,7 @@ def sanitize_prompt(text: str) -> str:
     """
     cleaned = text
     for pattern in PROMPT_INJECTION_PATTERNS:
-        cleaned = pattern.sub("[POTENTIAL_INJECTION_NEUTRALIZED]", cleaned)
+        cleaned = pattern.sub(lambda m: "[POTENTIAL_INJECTION_NEUTRALIZED]" + "".join(re.findall(r"\r\n|\r|\n", m.group())), cleaned)
     return cleaned
 
 
@@ -54,7 +54,7 @@ def redact_secrets(text: str) -> str:
     """
     redacted = text
     for pattern in SECRET_PATTERNS:
-        redacted = pattern.sub("[REDACTED]", redacted)
+        redacted = pattern.sub(lambda m: "[REDACTED]" + "".join(re.findall(r"\r\n|\r|\n", m.group())), redacted)
     return redacted
 
 

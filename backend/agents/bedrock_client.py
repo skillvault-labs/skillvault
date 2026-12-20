@@ -155,7 +155,8 @@ class BedrockClient:
         payload = {
             "model": self.model_id,
             "input": prompt,
-            "max_output_tokens": max_tokens or self.max_tokens
+            "max_output_tokens": max_tokens or self.max_tokens,
+            "store": False
         }
 
         if system_prompt:

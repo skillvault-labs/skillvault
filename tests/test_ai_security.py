@@ -84,3 +84,11 @@ def test_validate_evidence_start_after_end():
         "attribution_status": "unknown"
     }
     assert validate_evidence(evidence, file_contents) is False
+
+
+def test_multiline_redaction_preserves_evidence_line_numbers():
+    source = "password =\nsecret123\nprint(42)"
+    result = redact_secrets(source)
+    assert "secret123" not in result
+    assert len(result.splitlines()) == len(source.splitlines())
+    assert result.splitlines()[2] == "print(42)"

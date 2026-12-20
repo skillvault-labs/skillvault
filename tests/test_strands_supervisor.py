@@ -19,6 +19,7 @@ def queue_report(runtime_stub, repo, commit, path, *, start=1, end=1):
                                    description="Python source file")],
         )],
     )
+    stub.add_response("converse", converse_response("Python source implementation observations"))
     stub.add_response("converse", converse_response(report.model_dump_json()))
     return client
 
