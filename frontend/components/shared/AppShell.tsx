@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="space-y-3 border-t border-rule pt-4 text-sm">
       <p className="truncate" title={name ?? undefined}>{me.isLoading ? <span className="text-muted">Loading account…</span> : name ?? <span className="text-muted">Account</span>}</p>
       <div className="flex flex-col items-start gap-1">
-        <Link href="/settings/profile" className="link text-sm" onClick={() => setOpen(false)}>Profile settings</Link>
+        <Link href="/onboarding" className="link text-sm" onClick={() => setOpen(false)}>Profile settings</Link>
         <Button variant="link" className="text-sm" pending={leaving} pendingLabel="Signing out…" onClick={async () => { setLeaving(true); await signOut(); }}>Sign out</Button>
       </div>
     </div>
